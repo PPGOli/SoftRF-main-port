@@ -72,10 +72,8 @@ void EEPROM_setup()
 
     if (eeprom_block.field.version != SOFTRF_EEPROM_VERSION) {
 #if defined(SOFTRF_EEPROM_PREVIOUS_VERSION)
-      if (eeprom_block.field.version == SOFTRF_EEPROM_PREVIOUS_VERSION) {
-        eeprom_block.field.version = SOFTRF_EEPROM_VERSION;
-        eeprom_block.field.settings.alt_rf_protocol = 0xff;
-        Serial.println(F("Migrated settings: alternate RF protocol disabled"));
+      if (EEPROM_migrate(&eeprom_block)) {
+        Serial.println(F("Migrated settings: extra FLARM/ADS-L disabled"));
       } else
 #endif
       {
@@ -214,6 +212,7 @@ void EEPROM_defaults()
                                            POWER_SAVE_NORECEIVE : POWER_SAVE_NONE;
   eeprom_block.field.settings.freq_corr  = 0;
   eeprom_block.field.settings.alt_rf_protocol = 0xff;
+  eeprom_block.field.settings.flr_adsl = 0;
   eeprom_block.field.settings.igc_key[0] = 0;
   eeprom_block.field.settings.igc_key[1] = 0;
   eeprom_block.field.settings.igc_key[2] = 0;

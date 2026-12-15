@@ -745,6 +745,10 @@ void parseSettings(JsonObject& root)
       Serial.println(F("ERROR: unknown alternate RF protocol"));
     }
   }
+  JsonVariant combined = root["flr_adsl"];
+  if (combined.success()) {
+    eeprom_block.field.settings.flr_adsl = combined.as<bool>() ? 1 : 0;
+  }
 #endif
 
   JsonVariant band = root["band"];

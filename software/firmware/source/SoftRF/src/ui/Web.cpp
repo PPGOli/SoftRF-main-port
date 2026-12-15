@@ -286,6 +286,9 @@ char *Root_content() {
 char *Settings_content() {
 
   size_t size = 5600;
+#if defined(SOFTRF_ENABLE_PAW)
+  size += 256;
+#endif
   char *offset;
   size_t len = 0;
   char *Settings_temp = (char *) malloc(size);
@@ -428,6 +431,17 @@ char *Settings_content() {
         settings->alt_rf_protocol == RF_PROTOCOL_ADSL_860 ? "selected" : "", RF_PROTOCOL_ADSL_860,
         settings->alt_rf_protocol == RF_PROTOCOL_FANET ? "selected" : "", RF_PROTOCOL_FANET,
         settings->alt_rf_protocol == RF_PROTOCOL_PAW ? "selected" : "", RF_PROTOCOL_PAW);
+      len = strlen(offset);
+      offset += len;
+      size -= len;
+      snprintf_P(offset, size, PSTR(
+        "<tr><th align=left>Extra FLARM/ADS-L</th><td align=right>"
+        "<select name='flr_adsl'>"
+        "<option %s value='0'>Off</option>"
+        "<option %s value='1'>On</option>"
+        "</select></td></tr>"),
+        settings->flr_adsl == 0 ? "selected" : "",
+        settings->flr_adsl == 1 ? "selected" : "");
     }
 #endif
   } else if (hw_info.rf == RF_IC_SX1231 ||
@@ -1309,6 +1323,8 @@ void handleInput() {
 #if defined(SOFTRF_ENABLE_PAW)
     } else if (server.argName(i).equals("alt_protocol")) {
       settings->alt_rf_protocol = server.arg(i).toInt();
+    } else if (server.argName(i).equals("flr_adsl")) {
+      settings->flr_adsl = server.arg(i).toInt();
 #endif
     } else if (server.argName(i).equals("band")) {
       settings->band = server.arg(i).toInt();
@@ -1362,8 +1378,9 @@ void handleInput() {
   }
 
 #if defined(SOFTRF_ENABLE_PAW)
-  if (settings->alt_rf_protocol != RF_MULTI_DISABLED &&
+  if ((settings->alt_rf_protocol != RF_MULTI_DISABLED || settings->flr_adsl) &&
       (hw_info.rf != RF_IC_SX1262 ||
+       settings->mode != SOFTRF_MODE_NORMAL || settings->flr_adsl > 1 ||
        !MultiRF_valid(settings->rf_protocol, settings->alt_rf_protocol))) {
     *settings = previous_settings;
     server.send(400, "text/plain", "Unsupported alternate protocol");

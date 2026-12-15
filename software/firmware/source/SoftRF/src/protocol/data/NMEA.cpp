@@ -99,6 +99,7 @@ TinyGPSCustom C_PowerSave; /* 19 */
 #if defined(SOFTRF_ENABLE_PAW)
 TinyGPSCustom M_Version;
 TinyGPSCustom M_Alternate;
+TinyGPSCustom M_Combined;
 #endif
 
 #if defined(USE_OGN_ENCRYPTION)
@@ -185,6 +186,7 @@ void NMEA_setup()
 #if defined(SOFTRF_ENABLE_PAW)
   M_Version.begin   (gnss, "PSRFM", 1);
   M_Alternate.begin (gnss, "PSRFM", 2);
+  M_Combined.begin  (gnss, "PSRFM", 3);
 #endif
 
 #if defined(USE_OGN_ENCRYPTION)
@@ -778,15 +780,30 @@ void NMEA_Process_SRF_SKV_Sentences()
 #if defined(SOFTRF_ENABLE_PAW)
       if (M_Version.isUpdated()) {
         char reply[64];
-        if (strcmp(M_Version.value(), "?") == 0) {
-          snprintf(reply, sizeof(reply), "$PSRFM,1,%u*", settings->alt_rf_protocol);
-        } else if (strcmp(M_Version.value(), "1") == 0 && M_Alternate.isUpdated()) {
-          const char *value = M_Alternate.value();
+        const char *version = M_Version.value();
+        bool has_alternate = M_Alternate.isUpdated();
+        bool has_combined = M_Combined.isUpdated();
+        const char *value = has_alternate ? M_Alternate.value() : NULL;
+        const char *option = has_combined ? M_Combined.value() : NULL;
+        if (strcmp(version, "?") == 0) {
+          snprintf(reply, sizeof(reply), "$PSRFM,1,%u,%u*",
+                   settings->alt_rf_protocol, settings->flr_adsl);
+        } else if (strcmp(version, "1") == 0 && has_alternate) {
           char *end = NULL;
           unsigned long alternate = strtoul(value, &end, 10);
+          uint8_t combined = settings->flr_adsl;
           bool valid = value[0] >= '0' && value[0] <= '9' &&
                        *end == '\0' && alternate <= 255;
-          if (valid && alternate != RF_MULTI_DISABLED) {
+          if (has_combined) {
+            if (strcmp(option, "0") == 0) {
+              combined = 0;
+            } else if (strcmp(option, "1") == 0) {
+              combined = 1;
+            } else {
+              valid = false;
+            }
+          }
+          if (valid && (alternate != RF_MULTI_DISABLED || combined)) {
             valid = hw_info.rf == RF_IC_SX1262 &&
                     settings->mode == SOFTRF_MODE_NORMAL &&
                     MultiRF_valid(settings->rf_protocol, alternate);
@@ -799,7 +816,9 @@ void NMEA_Process_SRF_SKV_Sentences()
           }
           if (valid) {
             settings->alt_rf_protocol = alternate;
-            snprintf(reply, sizeof(reply), "$PSRFM,1,%u*", settings->alt_rf_protocol);
+            settings->flr_adsl = combined;
+            snprintf(reply, sizeof(reply), "$PSRFM,1,%u,%u*",
+                     settings->alt_rf_protocol, settings->flr_adsl);
           } else {
             snprintf(reply, sizeof(reply), "$PSRFM,ERR,INVALID*");
           }

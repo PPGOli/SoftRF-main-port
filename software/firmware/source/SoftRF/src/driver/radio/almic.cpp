@@ -413,7 +413,11 @@ static void sx12xx_channel(int8_t channel)
     uint32_t frequency = RF_FreqPlan.getChanFrequency((uint8_t) channel);
     int8_t fc = settings->freq_corr;
 
-    if (LMIC.protocol->type == RF_PROTOCOL_LEGACY) {
+    if (LMIC.protocol->type == RF_PROTOCOL_LEGACY
+#if defined(SOFTRF_ENABLE_PAW)
+        || LMIC.protocol->type == RF_PROTOCOL_FLR_ADSL
+#endif
+       ) {
       nRF905_band_t nrf_band;
       uint32_t nrf_freq_resolution;
 

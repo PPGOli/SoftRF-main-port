@@ -36,10 +36,11 @@ static int *rf_chip = &radio;
 static unsigned long clock_ms;
 static std::vector<std::string> replies;
 static uint8_t output_dest;
+static uint8_t alternate_protocol = 0xff;
 
 bool RF_protocol_enabled(uint8_t protocol)
 {
-  return settings->rf_protocol == protocol;
+  return settings->rf_protocol == protocol || alternate_protocol == protocol;
 }
 unsigned long millis() { return clock_ms; }
 void NMEA_Out(uint8_t dest, byte *buf, size_t size, bool newline)
@@ -67,6 +68,7 @@ static void reset_test()
   replies.clear();
   test_settings.rf_protocol = RF_PROTOCOL_FANET;
   test_settings.txpower = 0;
+  alternate_protocol = 0xff;
   rf_chip = &radio;
 }
 
@@ -137,6 +139,17 @@ static void test_retry_timeout()
   assert(!waiting_for_ack);
 }
 
+static void test_alternate_fanet()
+{
+  reset_test();
+  test_settings.rf_protocol = 0;
+  assert(!command("#FNT 3,0,0,0,0,1,AB"));
+  assert(replies.back() == "#FNR ERR,25,FANET TX unavailable");
+  alternate_protocol = RF_PROTOCOL_FANET;
+  assert(command("#FNT 3,0,0,0,0,1,AB"));
+  assert(replies.back() == "#FNR OK");
+}
+
 static void test_forwarding()
 {
   reset_test();
@@ -190,6 +203,7 @@ static void test_input_streams()
 int main()
 {
   test_commands_and_queue();
+  test_alternate_fanet();
   test_retry_timeout();
   test_forwarding();
   test_input_streams();

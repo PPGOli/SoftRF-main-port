@@ -142,7 +142,8 @@ static void multi_update(uint32_t second, unsigned long reference)
   MultiRFTime time = MultiRF_time(second, phase);
   MultiRFSlot selection = MultiRF_select(settings->rf_protocol,
                                           settings->alt_rf_protocol,
-                                          time.second, time.slot);
+                                          time.second, time.slot,
+                                          settings->flr_adsl != 0);
   unsigned long base = current - phase;
   if (phase < 380) base -= 1000;
 
@@ -307,15 +308,17 @@ byte RF_setup(void)
       rf_chip = NULL;
       return RF_IC_NONE;
     }
-    if (settings->alt_rf_protocol != RF_MULTI_DISABLED &&
+    if ((settings->alt_rf_protocol != RF_MULTI_DISABLED || settings->flr_adsl) &&
         (rf_chip->type != RF_IC_SX1262 ||
          settings->mode != SOFTRF_MODE_NORMAL ||
+         settings->flr_adsl > 1 ||
          !MultiRF_valid(settings->rf_protocol, settings->alt_rf_protocol))) {
       Serial.println(F("ERROR: unsupported multi-protocol configuration"));
       rf_chip = NULL;
       return RF_IC_NONE;
     }
-    multi_enabled = settings->alt_rf_protocol != RF_MULTI_DISABLED;
+    multi_enabled = settings->alt_rf_protocol != RF_MULTI_DISABLED ||
+                    settings->flr_adsl != 0;
     multi_scheduled = false;
     multi_rx_protocol = settings->rf_protocol;
     multi_tx_protocol = settings->rf_protocol;

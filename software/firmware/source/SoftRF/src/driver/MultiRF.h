@@ -64,16 +64,26 @@ static inline uint8_t MultiRF_fanet_paw_receive(uint8_t primary, uint32_t time)
 }
 
 static inline MultiRFSlot MultiRF_select(uint8_t primary, uint8_t alternate,
-                                         uint32_t time, uint8_t slot)
+                                         uint32_t time, uint8_t slot,
+                                         bool flr_adsl = false)
 {
   MultiRFSlot result = {primary, primary};
-  if (alternate == RF_MULTI_DISABLED) return result;
+  if (alternate == RF_MULTI_DISABLED && !flr_adsl) return result;
 
   bool fanet = primary == RF_PROTOCOL_FANET || alternate == RF_PROTOCOL_FANET;
   bool paw = primary == RF_PROTOCOL_PAW || alternate == RF_PROTOCOL_PAW;
   bool fourth_second = (time & 3) == 3;
 
-  if ((primary == RF_PROTOCOL_LEGACY && alternate == RF_PROTOCOL_ADSL_860) ||
+  if (alternate == RF_MULTI_DISABLED) {
+    if (flr_adsl && !slot) {
+      if (fanet || paw) {
+        result.receive = RF_PROTOCOL_FLR_ADSL;
+        result.transmit = fourth_second ? RF_PROTOCOL_ADSL_860 : RF_PROTOCOL_LEGACY;
+      } else if (primary != RF_PROTOCOL_OGNTP || fourth_second) {
+        result.receive = RF_PROTOCOL_FLR_ADSL;
+      }
+    }
+  } else if ((primary == RF_PROTOCOL_LEGACY && alternate == RF_PROTOCOL_ADSL_860) ||
       (primary == RF_PROTOCOL_ADSL_860 && alternate == RF_PROTOCOL_LEGACY)) {
     if (!slot) result.receive = RF_PROTOCOL_FLR_ADSL;
     if (!slot && fourth_second) result.transmit = alternate;
@@ -81,21 +91,52 @@ static inline MultiRFSlot MultiRF_select(uint8_t primary, uint8_t alternate,
     result.receive = MultiRF_fanet_paw_receive(primary, slot ? time : time - 1);
     result.transmit = slot && ((time & 7) == 3 || (time & 7) == 6) ?
                       RF_PROTOCOL_FANET : RF_PROTOCOL_PAW;
-    if (!slot) result.transmit = RF_MULTI_DISABLED;
+    if (!slot) {
+      if (flr_adsl) {
+        result.receive = RF_PROTOCOL_FLR_ADSL;
+        result.transmit = fourth_second ? RF_PROTOCOL_ADSL_860 : RF_PROTOCOL_LEGACY;
+      } else {
+        result.transmit = RF_MULTI_DISABLED;
+      }
+    }
   } else if (fanet || paw) {
     uint8_t slow = fanet ? RF_PROTOCOL_FANET : RF_PROTOCOL_PAW;
     uint8_t other = primary == slow ? alternate : primary;
     if (!slot) {
       result.receive = other;
       result.transmit = other;
+      if (flr_adsl && (fourth_second || other != RF_PROTOCOL_OGNTP ||
+                       primary != slow)) {
+        result.receive = RF_PROTOCOL_FLR_ADSL;
+      }
+      if (flr_adsl && fourth_second) {
+        result.transmit = other == RF_PROTOCOL_ADSL_860 ?
+                          RF_PROTOCOL_LEGACY : RF_PROTOCOL_ADSL_860;
+      }
     } else {
-      result.receive = fanet && fourth_second ? RF_PROTOCOL_LEGACY : slow;
+      result.receive = fanet && fourth_second ?
+                       (flr_adsl ? RF_PROTOCOL_FLR_ADSL : RF_PROTOCOL_LEGACY) :
+                       slow;
       result.transmit = slow;
     }
   } else if (fourth_second &&
              ((alternate == RF_PROTOCOL_OGNTP && slot == 1) ||
               (alternate != RF_PROTOCOL_OGNTP && slot == 0))) {
     result.transmit = alternate;
+  }
+  if (flr_adsl && !slot && !fanet && !paw) {
+    if (primary != RF_PROTOCOL_OGNTP || fourth_second) {
+      result.receive = RF_PROTOCOL_FLR_ADSL;
+    }
+    if (alternate == RF_PROTOCOL_OGNTP && primary != RF_PROTOCOL_ADSL_860 &&
+        (time & 7) == 3) {
+      result.transmit = RF_PROTOCOL_ADSL_860;
+    }
+  }
+  if (flr_adsl && slot && !fanet && !paw &&
+      alternate == RF_PROTOCOL_OGNTP && primary != RF_PROTOCOL_ADSL_860 &&
+      (time & 7) == 3) {
+    result.transmit = primary;
   }
   return result;
 }

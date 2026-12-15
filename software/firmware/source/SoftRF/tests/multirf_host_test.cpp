@@ -1,6 +1,39 @@
 #include <cassert>
+#include <cstdint>
 #include <cstring>
+#define SOCHELPER_H
+#define EXCLUDE_EEPROM
+#define ARDUINO_ARCH_NRF52
+#define USE_BASICMAC
+#define ENABLE_ADSL
+#include "../src/driver/EEPROM.h"
 #include "../src/driver/MultiRF.h"
+
+static void test_settings_migration()
+{
+  eeprom_t settings = {};
+  settings.field.version = SOFTRF_EEPROM_EARLIER_VERSION;
+  settings.field.settings.rf_protocol = RF_PROTOCOL_FANET;
+  settings.field.settings.alt_rf_protocol = RF_PROTOCOL_PAW;
+  settings.field.settings.flr_adsl = 9;
+  assert(EEPROM_migrate(&settings));
+  assert(settings.field.version == SOFTRF_EEPROM_VERSION);
+  assert(settings.field.settings.rf_protocol == RF_PROTOCOL_FANET);
+  assert(settings.field.settings.alt_rf_protocol == RF_MULTI_DISABLED);
+  assert(settings.field.settings.flr_adsl == 0);
+
+  settings.field.version = SOFTRF_EEPROM_PREVIOUS_VERSION;
+  settings.field.settings.alt_rf_protocol = RF_PROTOCOL_PAW;
+  settings.field.settings.flr_adsl = 9;
+  assert(EEPROM_migrate(&settings));
+  assert(settings.field.settings.alt_rf_protocol == RF_PROTOCOL_PAW);
+  assert(settings.field.settings.flr_adsl == 0);
+
+  settings.field.version = 0x60;
+  settings.field.settings.flr_adsl = 9;
+  assert(!EEPROM_migrate(&settings));
+  assert(settings.field.version == 0x60 && settings.field.settings.flr_adsl == 9);
+}
 
 static void test_combined_frame(uint8_t protocol)
 {
@@ -61,6 +94,7 @@ static void test_combined_air_bits(uint8_t protocol)
 
 int main()
 {
+  test_settings_migration();
   test_combined_frame(RF_PROTOCOL_LEGACY);
   test_combined_frame(RF_PROTOCOL_ADSL_860);
   test_combined_air_bits(RF_PROTOCOL_LEGACY);
@@ -129,4 +163,37 @@ int main()
   assert(a.receive == RF_PROTOCOL_FLR_ADSL && a.transmit == RF_PROTOCOL_ADSL_860);
   a = MultiRF_select(RF_PROTOCOL_LEGACY, RF_PROTOCOL_ADSL_860, 3, 1);
   assert(a.receive == RF_PROTOCOL_LEGACY && a.transmit == RF_PROTOCOL_LEGACY);
+
+  a = MultiRF_select(RF_PROTOCOL_FANET, RF_PROTOCOL_PAW, 2, 0, true);
+  assert(a.receive == RF_PROTOCOL_FLR_ADSL && a.transmit == RF_PROTOCOL_LEGACY);
+  a = MultiRF_select(RF_PROTOCOL_FANET, RF_PROTOCOL_PAW, 3, 0, true);
+  assert(a.receive == RF_PROTOCOL_FLR_ADSL && a.transmit == RF_PROTOCOL_ADSL_860);
+  a = MultiRF_select(RF_PROTOCOL_FANET, RF_PROTOCOL_PAW, 3, 1, true);
+  assert(a.receive == RF_PROTOCOL_FANET && a.transmit == RF_PROTOCOL_FANET);
+
+  a = MultiRF_select(RF_PROTOCOL_FANET, RF_MULTI_DISABLED, 2, 0, true);
+  assert(a.receive == RF_PROTOCOL_FLR_ADSL && a.transmit == RF_PROTOCOL_LEGACY);
+  a = MultiRF_select(RF_PROTOCOL_FANET, RF_MULTI_DISABLED, 3, 0, true);
+  assert(a.receive == RF_PROTOCOL_FLR_ADSL && a.transmit == RF_PROTOCOL_ADSL_860);
+  a = MultiRF_select(RF_PROTOCOL_FANET, RF_MULTI_DISABLED, 3, 1, true);
+  assert(a.receive == RF_PROTOCOL_FANET && a.transmit == RF_PROTOCOL_FANET);
+  a = MultiRF_select(RF_PROTOCOL_FANET, RF_MULTI_DISABLED, 3, 0);
+  assert(a.receive == RF_PROTOCOL_FANET && a.transmit == RF_PROTOCOL_FANET);
+
+  a = MultiRF_select(RF_PROTOCOL_FANET, RF_PROTOCOL_OGNTP, 2, 0, true);
+  assert(a.receive == RF_PROTOCOL_OGNTP && a.transmit == RF_PROTOCOL_OGNTP);
+  a = MultiRF_select(RF_PROTOCOL_FANET, RF_PROTOCOL_OGNTP, 3, 0, true);
+  assert(a.receive == RF_PROTOCOL_FLR_ADSL && a.transmit == RF_PROTOCOL_ADSL_860);
+  a = MultiRF_select(RF_PROTOCOL_ADSL_860, RF_PROTOCOL_FANET, 3, 0, true);
+  assert(a.receive == RF_PROTOCOL_FLR_ADSL && a.transmit == RF_PROTOCOL_LEGACY);
+  a = MultiRF_select(RF_PROTOCOL_FANET, RF_PROTOCOL_ADSL_860, 3, 0, true);
+  assert(a.receive == RF_PROTOCOL_FLR_ADSL && a.transmit == RF_PROTOCOL_LEGACY);
+  a = MultiRF_select(RF_PROTOCOL_LEGACY, RF_PROTOCOL_OGNTP, 3, 0, true);
+  assert(a.receive == RF_PROTOCOL_FLR_ADSL && a.transmit == RF_PROTOCOL_ADSL_860);
+  a = MultiRF_select(RF_PROTOCOL_LEGACY, RF_PROTOCOL_OGNTP, 3, 1, true);
+  assert(a.transmit == RF_PROTOCOL_LEGACY);
+  a = MultiRF_select(RF_PROTOCOL_LEGACY, RF_PROTOCOL_OGNTP, 7, 1, true);
+  assert(a.transmit == RF_PROTOCOL_OGNTP);
+  a = MultiRF_select(RF_PROTOCOL_LEGACY, RF_PROTOCOL_OGNTP, 7, 0, true);
+  assert(a.receive == RF_PROTOCOL_FLR_ADSL && a.transmit == RF_PROTOCOL_LEGACY);
 }

@@ -193,7 +193,7 @@ eeprom_t eeprom_block = {
 
     0,
     0, /* alt_rf_protocol */
-    0, /* resvd3 */
+    0, /* flr_adsl */
     0, /* resvd4 */
 
     { 0, 0, 0, 0 },

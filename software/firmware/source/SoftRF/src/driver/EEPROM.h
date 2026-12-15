@@ -44,8 +44,9 @@
 #define SOFTRF_EEPROM_MAGIC   0xBABADEDA
 #if defined(ARDUINO_ARCH_NRF52) && defined(USE_BASICMAC) && \
     defined(ENABLE_ADSL) && !defined(EXCLUDE_SX12XX)
-#define SOFTRF_EEPROM_VERSION 0x00000062
-#define SOFTRF_EEPROM_PREVIOUS_VERSION 0x00000061
+#define SOFTRF_EEPROM_VERSION 0x00000063
+#define SOFTRF_EEPROM_PREVIOUS_VERSION 0x00000062
+#define SOFTRF_EEPROM_EARLIER_VERSION 0x00000061
 #else
 #define SOFTRF_EEPROM_VERSION 0x00000061
 #endif
@@ -87,7 +88,7 @@ typedef struct Settings {
 
     int8_t   freq_corr; /* +/-, kHz */
     uint8_t  alt_rf_protocol;
-    uint8_t  resvd3;
+    uint8_t  flr_adsl;
     uint8_t  resvd4;
 
     /* Use a key provided by (local) gliding contest organizer */
@@ -105,6 +106,22 @@ typedef union EEPROM_U {
    eeprom_struct_t field;
    uint8_t raw[sizeof(eeprom_struct_t)];
 } eeprom_t;
+
+#if defined(SOFTRF_EEPROM_PREVIOUS_VERSION)
+static inline bool EEPROM_migrate(eeprom_t *block)
+{
+  if (block->field.version != SOFTRF_EEPROM_PREVIOUS_VERSION &&
+      block->field.version != SOFTRF_EEPROM_EARLIER_VERSION) {
+    return false;
+  }
+  if (block->field.version == SOFTRF_EEPROM_EARLIER_VERSION) {
+    block->field.settings.alt_rf_protocol = 0xff;
+  }
+  block->field.settings.flr_adsl = 0;
+  block->field.version = SOFTRF_EEPROM_VERSION;
+  return true;
+}
+#endif
 
 void EEPROM_setup(void);
 void EEPROM_defaults(void);
