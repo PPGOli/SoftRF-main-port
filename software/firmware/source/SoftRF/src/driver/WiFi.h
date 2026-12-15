@@ -1,6 +1,6 @@
 /*
  * WiFiHelper.h
- * Copyright (C) 2016-2021 Linar Yusupov
+ * Copyright (C) 2016-2026 Linar Yusupov
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -21,12 +21,17 @@
 
 #include "../system/SoC.h"
 
-#if defined(ARDUINO) && !defined(EXCLUDE_WIFI)
+#if defined(ARDUINO) && !defined(EXCLUDE_WIFI) && !defined(USING_WIFI101_GENERIC)
 #include <WiFiUdp.h>
 #endif
 
 #define HOSTNAME            SOFTRF_IDENT
-#define UDP_PACKET_BUFSIZE  256
+#ifndef UDP_PACKET_BUFSIZE
+#define UDP_PACKET_BUFSIZE  768
+#endif
+#ifndef WIFI_STA_TIMEOUT
+#define WIFI_STA_TIMEOUT    10000
+#endif
 #define WIFI_DHCP_LEASE_HRS 8
 
 enum
@@ -44,16 +49,15 @@ enum
 
 void WiFi_setup(void);
 void WiFi_loop(void);
-size_t WiFi_Receive_UDP(uint8_t *buf, size_t max_size);
+size_t Raw_Receive_UDP(uint8_t *);
 void Raw_Transmit_UDP(void);
 void WiFi_fini(void);
 
 extern String host_name;
 #if defined(ARDUINO) && !defined(EXCLUDE_WIFI)
-extern WiFiUDP Uni_Udp;
+extern WiFiUDP *Uni_Udp;
 #endif
 
-extern bool udp_is_ready;
 extern char UDPpacketBuffer[UDP_PACKET_BUFSIZE];
 
 #endif /* WIFIHELPER_H */

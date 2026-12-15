@@ -63,6 +63,10 @@
   #pragma message(RADIOLIB_INFO)
 #endif
 
+#if CFG_TUD_CDC == 1 || ARDUINO_USB_CDC_ON_BOOT == 1 || defined(USBD_USE_CDC)
+  #warning "Use of USB CDC for debug output is not recommended (might stop on first sleep). Use hardware UART instead."
+#endif
+
 // check unknown/unsupported platform
 #if defined(RADIOLIB_UNKNOWN_PLATFORM)
   #warning "RadioLib might not be compatible with this Arduino board - check supported platforms at https://github.com/jgromes/RadioLib!"
@@ -104,7 +108,21 @@
 
 // physical layer protocols
 #include "protocols/PhysicalLayer/PhysicalLayer.h"
+#include "protocols/AFSK/AFSK.h"
+#include "protocols/AX25/AX25.h"
+#include "protocols/Hellschreiber/Hellschreiber.h"
+#include "protocols/Morse/Morse.h"
+#include "protocols/Pager/Pager.h"
+#include "protocols/RTTY/RTTY.h"
+#include "protocols/SSTV/SSTV.h"
+#include "protocols/FSK4/FSK4.h"
+#include "protocols/APRS/APRS.h"
+#include "protocols/ExternalRadio/ExternalRadio.h"
 #include "protocols/Print/Print.h"
+#include "protocols/BellModem/BellModem.h"
+#include "protocols/LoRaWAN/LoRaWAN.h"
+#include "protocols/LoRaWAN/LoRaWANPacMan.h"
+#include "protocols/ADSB/ADSB.h"
 
 // utilities
 #include "utils/CRC.h"

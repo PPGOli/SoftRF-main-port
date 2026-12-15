@@ -547,9 +547,11 @@ static void configPower (s1_t pw) {
 
 static void power_tcxo (void) {
     // power-up TCXO and set tcxo as input
+#if !defined(RASPBERRY_PI) && !defined(LUCKFOX_LYRA)
     if ( hal_pin_tcxo(1) ) {
     	writeReg(RegTcxo, 0b00011001); // reserved=000, tcxo=1, reserved=1001
     }
+#endif /* RASPBERRY_PI */
 }
 
 // continuous wave
@@ -598,9 +600,6 @@ static void txfsk (void) {
     // power-up tcxo
     power_tcxo();
 
-    // Make sure the FIFO is empty to avoid spurious re-transmissions of received data
-    // courtesy of Nick Bonniere:
-    //  the FIFO can be cleared by setting the FIFO-overun bit
     writeReg(FSKRegIrqFlags2, IRQ_FSK2_FIFOOVERRUN_MASK);
 
     // enter standby mode (required for FIFO loading))
@@ -627,13 +626,13 @@ static void txfsk (void) {
     // set frequency deviation
     switch (LMIC.protocol->deviation)
     {
-//    case RF_FREQUENCY_DEVIATION_19_2KHZ:
-//      writeReg(FSKRegFdevMsb, 0x01); // +/- 19.2kHz
-//      writeReg(FSKRegFdevLsb, 0x3b);
-//      break;
-    case RF_FREQUENCY_DEVIATION_12_5KHZ:
-      writeReg(FSKRegFdevMsb, 0x00); // +/- 12.5kHz
-      writeReg(FSKRegFdevLsb, 0xCD);
+    case RF_FREQUENCY_DEVIATION_10KHZ:
+      writeReg(FSKRegFdevMsb, 0x00); // +/- 10kHz
+      writeReg(FSKRegFdevLsb, 0xa4);
+      break;
+    case RF_FREQUENCY_DEVIATION_19_2KHZ:
+      writeReg(FSKRegFdevMsb, 0x01); // +/- 19.2kHz
+      writeReg(FSKRegFdevLsb, 0x3b);
       break;
     case RF_FREQUENCY_DEVIATION_25KHZ:
       writeReg(FSKRegFdevMsb, 0x01); // +/- 25kHz
@@ -648,14 +647,9 @@ static void txfsk (void) {
 
     // frame and packet handler settings
     writeReg(FSKRegPreambleMsb, 0x00);
-#if 0
     /* add extra preamble symbol at Tx to ease reception on partner's side */
     writeReg(FSKRegPreambleLsb, LMIC.protocol->preamble_size > 2 ?
       LMIC.protocol->preamble_size : LMIC.protocol->preamble_size + 1);
-#else
-    // instead set it explicitly to 2 bytes in the protocol definition
-    writeReg(FSKRegPreambleLsb, LMIC.protocol->preamble_size);
-#endif
 
     // set preamble
     uint8_t SyncConfig = (LMIC.protocol->syncword_size - 1);
@@ -685,7 +679,7 @@ static void txfsk (void) {
     writeReg(FSKRegPacketConfig2, 0x40);
 
     // set syncword
-    int i;
+    int i=0;
     for (i=0; i < LMIC.protocol->syncword_size; i++) {
       writeReg((FSKRegSyncValue1 + i), LMIC.protocol->syncword[i]);
     }
@@ -928,7 +922,6 @@ static void rxfsk (bool rxcontinuous) {
     //writeReg(FSKRegRxConfig, 0x1E); // AFC auto, AGC, trigger on preamble?!?
     writeReg(FSKRegRxConfig, 0x0E); // AFC off, AGC on, trigger on preamble?!?
     //writeReg(FSKRegRxConfig, 0x06); // AFC off, AGC off, trigger on preamble?!?
-    // GXAirCom uses 0x09 - Auto AFC off, LNA controlled by AGC
 
     // set receiver bandwidth
     switch (LMIC.protocol->bandwidth)
@@ -965,14 +958,13 @@ static void rxfsk (bool rxcontinuous) {
     switch (LMIC.protocol->preamble_size)
     {
     case 0:
+      //writeReg(FSKRegPreambleDetect, 0x05); // disable, 5 chip errors
     case 1:
-      writeReg(FSKRegPreambleDetect, 0x05); // disable, 5 chip errors
-      break;
-    case 2:
       // Legacy, OGNTP
       writeReg(FSKRegPreambleDetect, 0x85); // enable, 1 bytes, 5 chip errors
-      //writeReg(FSKRegPreambleDetect, 0xAA); // enable, 2 bytes, 10 chip errors
-      // GXAirCom uses 0x85 - 1 bytes, 5 chip errors
+      break;
+    case 2:
+      writeReg(FSKRegPreambleDetect, 0xAA); // enable, 2 bytes, 10 chip errors
       break;
     case 3:
     case 4:
@@ -983,17 +975,8 @@ static void rxfsk (bool rxcontinuous) {
       break;
     }
 
-    int syncsize = LMIC.protocol->syncword_size;
-    int syncskip = LMIC.protocol->syncword_skip;
-    const uint8_t *syncword = LMIC.protocol->syncword;
-    if (syncskip != 0) {
-        // when receiving, ignore this many sync bytes
-        syncword = &syncword[syncskip];
-        syncsize -= syncskip;
-    }
-
     // set sync config
-    uint8_t SyncConfig = (syncsize - 1);
+    uint8_t SyncConfig = (LMIC.protocol->syncword_size - 1);
     switch (LMIC.protocol->preamble_type)
     {
     case RF_PREAMBLE_TYPE_AA:
@@ -1006,9 +989,9 @@ static void rxfsk (bool rxcontinuous) {
     }
 
     // set sync value
-    int i;
-    for (i=0; i < syncsize; i++) {
-      writeReg((FSKRegSyncValue1 + i), syncword[i]);
+    int i=0;
+    for (i=0; i < LMIC.protocol->syncword_size; i++) {
+      writeReg((FSKRegSyncValue1 + i), LMIC.protocol->syncword[i]);
     }
 
     // set packet config
@@ -1034,14 +1017,13 @@ static void rxfsk (bool rxcontinuous) {
     // set frequency deviation
     switch (LMIC.protocol->deviation)
     {
-
-//    case RF_FREQUENCY_DEVIATION_19_2KHZ:
-//      writeReg(FSKRegFdevMsb, 0x01); // +/- 19.2kHz
-//      writeReg(FSKRegFdevLsb, 0x3b);
-//      break;
-    case RF_FREQUENCY_DEVIATION_12_5KHZ:
-      writeReg(FSKRegFdevMsb, 0x00); // +/- 12.5kHz
-      writeReg(FSKRegFdevLsb, 0xCD);
+    case RF_FREQUENCY_DEVIATION_10KHZ:
+      writeReg(FSKRegFdevMsb, 0x00); // +/- 10kHz
+      writeReg(FSKRegFdevLsb, 0xa4);
+      break;
+    case RF_FREQUENCY_DEVIATION_19_2KHZ:
+      writeReg(FSKRegFdevMsb, 0x01); // +/- 19.2kHz
+      writeReg(FSKRegFdevLsb, 0x3b);
       break;
     case RF_FREQUENCY_DEVIATION_25KHZ:
       writeReg(FSKRegFdevMsb, 0x01); // +/- 25kHz

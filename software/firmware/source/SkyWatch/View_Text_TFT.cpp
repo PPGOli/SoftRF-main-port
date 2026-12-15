@@ -1,6 +1,6 @@
 /*
  * View_Text_TFT.cpp
- * Copyright (C) 2019-2021 Linar Yusupov
+ * Copyright (C) 2019-2026 Linar Yusupov
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -72,8 +72,8 @@ static void TFT_Draw_Text()
       TFT_current = j;
     }
 
-    bearing = (int) atan2f(traffic[TFT_current - 1].fop->RelativeNorth,
-                           traffic[TFT_current - 1].fop->RelativeEast) * 180.0 / PI;  /* -180 ... 180 */
+    bearing = (int) (atan2f(traffic[TFT_current - 1].fop->RelativeNorth,
+                            traffic[TFT_current - 1].fop->RelativeEast) * 180.0 / PI);  /* -180 ... 180 */
 
     /* convert from math angle into course relative to north */
     bearing = (bearing <= 90 ? 90 - bearing :
@@ -289,7 +289,7 @@ void TFT_text_loop()
 
   if (hasData) {
 
-    bool hasFix = settings->m.protocol == PROTOCOL_NMEA  ? isValidGNSSFix()   :
+    bool hasFix = settings->m.protocol == PROTOCOL_NMEA  ? isValidNMEAFix()   :
                   settings->m.protocol == PROTOCOL_GDL90 ? GDL90_hasOwnShip() :
                   false;
 

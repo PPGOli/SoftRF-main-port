@@ -1,6 +1,6 @@
 /*
  * EPDHelper.h
- * Copyright (C) 2019-2022 Linar Yusupov
+ * Copyright (C) 2019-2026 Linar Yusupov
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -58,16 +58,16 @@ enum
 	EPD_UPDATE_FAST
 };
 
-// enum ep_model_id {
-enum {
+enum ep_model_id {
 	EP_UNKNOWN,
 	EP_GDEW027W3,
-	EP_GDEY027T91
+	EP_GDEY027T91,
+	EP_DEPG0213BN,
 };
 
 byte EPD_setup(bool);
 void EPD_loop();
-void EPD_fini(const char *);
+void EPD_fini(const char *, bool);
 
 void EPD_Mode();
 void EPD_Up();
@@ -88,9 +88,6 @@ void EPD_text_prev();
 void EPD_text_Draw_Message(const char *, const char *);
 
 extern GxEPD2_GFX *display;
-// extern GxEPD2_BW<GxEPD2_270, GxEPD2_270::HEIGHT> *display;
-// extern GxEPD2_BW *display;
-
 extern unsigned long EPDTimeMarker;
 extern bool EPD_display_frontpage;
 extern volatile int EPD_task_command;

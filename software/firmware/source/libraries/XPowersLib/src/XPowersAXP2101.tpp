@@ -244,6 +244,13 @@ public:
     /*
      * PMU status functions
      */
+    uint16_t status()
+    {
+        uint16_t status1 = readRegister(XPOWERS_AXP2101_STATUS1) & 0x1F;
+        uint16_t status2 = readRegister(XPOWERS_AXP2101_STATUS2) & 0x1F;;
+        return (status1 << 8) | (status2);
+    }
+
     bool isVbusGood(void)
     {
         return  getRegisterBit(XPOWERS_AXP2101_STATUS1, 5);
@@ -262,17 +269,17 @@ public:
 
     bool isBatInActiveModeState(void)
     {
-        return  getRegisterBit(XPOWERS_AXP2101_STATUS1, 3);
+        return  getRegisterBit(XPOWERS_AXP2101_STATUS1, 2);
     }
 
     bool getThermalRegulationStatus(void)
     {
-        return  getRegisterBit(XPOWERS_AXP2101_STATUS1, 2);
+        return  getRegisterBit(XPOWERS_AXP2101_STATUS1, 1);
     }
 
     bool getCurrnetLimitStatus(void)
     {
-        return getRegisterBit(XPOWERS_AXP2101_STATUS1, 1);
+        return getRegisterBit(XPOWERS_AXP2101_STATUS1, 0);
     }
 
     bool isCharging(void)
@@ -307,7 +314,7 @@ public:
 
     xpowers_chg_status_t getChargerStatus(void)
     {
-        int val = readRegister(XPOWERS_AXP2101_THE_REGU_THRES_SET);
+        int val = readRegister(XPOWERS_AXP2101_STATUS2);
         if (val == -1)return XPOWERS_AXP2101_CHG_STOP_STATE;
         val &= 0x07;
         return (xpowers_chg_status_t)val;
@@ -417,7 +424,7 @@ public:
 
     void disableBatfetDieOverTempDetect(void)
     {
-        setRegisterBit(XPOWERS_AXP2101_BATFET_CTRL, 0);
+        clrRegisterBit(XPOWERS_AXP2101_BATFET_CTRL, 0);
     }
 
     /**
@@ -443,7 +450,7 @@ public:
 
     void disableDieOverTempDetect(void)
     {
-        setRegisterBit(XPOWERS_AXP2101_DIE_TEMP_CTRL, 0);
+        clrRegisterBit(XPOWERS_AXP2101_DIE_TEMP_CTRL, 0);
     }
 
     // Linear Charger Vsys voltage dpm
@@ -646,27 +653,38 @@ public:
     }
 
     /**
-     * @brief Low battery warning threshold 5-20%, 1% per step
+     * @brief  Low battery warning threshold 5-20%, 1% per step
+     * @param  percentage:   5 ~ 20
+     * @retval None
      */
-    void setLowBatWarnThreshold(uint8_t opt)
+    void setLowBatWarnThreshold(uint8_t percentage)
     {
+        if (percentage < 5 || percentage > 20)return;
         int val = readRegister(XPOWERS_AXP2101_LOW_BAT_WARN_SET);
         if (val == -1)return;
         val &= 0x0F;
-        writeRegister(XPOWERS_AXP2101_LOW_BAT_WARN_SET, val | (opt << 4));
+        writeRegister(XPOWERS_AXP2101_LOW_BAT_WARN_SET, val | ((percentage - 5) << 4));
     }
 
     uint8_t getLowBatWarnThreshold(void)
     {
-        return (readRegister(XPOWERS_AXP2101_LOW_BAT_WARN_SET) & 0xF0) >> 4;
+        int val = readRegister(XPOWERS_AXP2101_LOW_BAT_WARN_SET);
+        if (val == -1)return 0;
+        val &= 0xF0;
+        val >>= 4;
+        return val;
     }
 
     /**
-     * @brief Low battery shutdown threshold 0-15%, 1% per step
+     * @brief  Low battery shutdown threshold 0-15%, 1% per step
+     * @param  opt:   0 ~ 15
+     * @retval None
      */
-
     void setLowBatShutdownThreshold(uint8_t opt)
     {
+        if (opt > 15) {
+            opt = 15;
+        }
         int val = readRegister(XPOWERS_AXP2101_LOW_BAT_WARN_SET);
         if (val == -1)return;
         val &= 0xF0;
@@ -2151,16 +2169,28 @@ public:
 
     uint16_t getVbusVoltage(void)
     {
+        if (!isVbusIn()) {
+            return 0;
+        }
         return readRegisterH6L8(XPOWERS_AXP2101_ADC_DATA_RELUST4, XPOWERS_AXP2101_ADC_DATA_RELUST5);
     }
 
     bool enableTSPinMeasure(void)
     {
+        // TS pin is the battery temperature sensor input and will affect the charger
+        uint8_t value =  readRegister(XPOWERS_AXP2101_TS_PIN_CTRL);
+        value &= 0xE0;
+        writeRegister(XPOWERS_AXP2101_TS_PIN_CTRL, value | 0x07);
         return setRegisterBit(XPOWERS_AXP2101_ADC_CHANNEL_CTRL, 1);
     }
 
     bool disableTSPinMeasure(void)
     {
+        // TS pin is the external fixed input and doesn't affect the charger
+        uint8_t value =  readRegister(XPOWERS_AXP2101_TS_PIN_CTRL);
+        value &= 0xF0;
+        writeRegister(XPOWERS_AXP2101_TS_PIN_CTRL, value | 0x10);
+
         return clrRegisterBit(XPOWERS_AXP2101_ADC_CHANNEL_CTRL, 1);
     }
 
@@ -2174,7 +2204,47 @@ public:
         return clrRegisterBit(XPOWERS_AXP2101_ADC_DATA_RELUST2, 7);
     }
 
-    uint16_t getTsTemperature(void)
+
+    /**
+     * Calculate temperature from TS pin ADC value using Steinhart-Hart equation.
+     * 
+     * @param SteinhartA Steinhart-Hart coefficient A (default: 1.126e-3)
+     * @param SteinhartB Steinhart-Hart coefficient B (default: 2.38e-4)
+     * @param SteinhartC Steinhart-Hart coefficient C (default: 8.5e-8)
+     * @return Temperature in Celsius. Returns 0 if ADC value is 0x2000 (invalid measurement).
+     *
+     * @details
+     * This function converts the ADC reading from the TS pin to temperature using:
+     * 1. Voltage calculation: V = ADC_raw ? 0.0005 (V)
+     * 2. Resistance calculation: R = V / I (?), where I = 50?A
+     * 3. Temperature calculation: T = 1/(A+B*ln(R)+C*(ln(R))^3) - 273.15 (?)
+     *
+     * @note
+     * The calculation parameters are from the AXP2101 Datasheet, using the TH11-3H103F NTC resistor 
+     *     as the Steinhart-Hart equation calculation parameters
+     * 1. Coefficients A, B, C should be calibrated for specific NTC thermistor.
+     * 2. ADC value 0x2000 indicates sensor fault (e.g., open circuit).
+     * 3. Valid temperature range: typically -20? to 60?. Accuracy may degrade outside this range.
+     */
+    float getTsTemperature(float SteinhartA = 1.126e-3,
+                           float SteinhartB = 2.38e-4,
+                           float SteinhartC = 8.5e-8)
+    {
+        uint16_t  adc_raw =  getTsPinValue();  // Read raw ADC value from TS pin
+
+        // Check for invalid measurement (0x2000 indicates sensor disconnection)
+        if (adc_raw == 0x2000) {
+            return 0;
+        }
+        float current_ma = 0.05f;  // Current source: 50?A
+        float voltage = adc_raw * 0.0005f;  // Convert ADC value to voltage (V)
+        float resistance = voltage / (current_ma / 1000.0f);  // Calculate resistance (?)
+        // Convert resistance to temperature using Steinhart-Hart equation
+        return resistance_to_temperature(resistance, SteinhartA, SteinhartB, SteinhartC);
+    }
+
+    // raw value
+    uint16_t getTsPinValue(void)
     {
         return readRegisterH6L8(XPOWERS_AXP2101_ADC_DATA_RELUST2, XPOWERS_AXP2101_ADC_DATA_RELUST3);
     }
@@ -2201,6 +2271,9 @@ public:
 
     uint16_t getBattVoltage(void)
     {
+        if (!isBatteryConnect()) {
+            return 0;
+        }
         return readRegisterH5L8(XPOWERS_AXP2101_ADC_DATA_RELUST0, XPOWERS_AXP2101_ADC_DATA_RELUST1);
     }
 
@@ -2310,7 +2383,9 @@ public:
      */
     uint8_t getChargerConstantCurr(void)
     {
-        return (readRegister(XPOWERS_AXP2101_ICC_CHG_SET) & 0x1F);
+        int val = readRegister(XPOWERS_AXP2101_ICC_CHG_SET);
+        if (val == -1)return 0;
+        return val & 0x1F;
     }
 
     /**
@@ -2323,7 +2398,7 @@ public:
         int val = readRegister(XPOWERS_AXP2101_ITERM_CHG_SET_CTRL);
         if (val == -1)return;
         val &= 0xF0;
-        writeRegister(XPOWERS_AXP2101_ICC_CHG_SET, val | opt);
+        writeRegister(XPOWERS_AXP2101_ITERM_CHG_SET_CTRL, val | opt);
     }
 
     xpowers_axp2101_chg_iterm_t getChargerTerminationCurr(void)
@@ -2361,7 +2436,7 @@ public:
         if (opt >= XPOWERS_AXP2101_CHG_VOL_MAX)return false;
         int val = readRegister(XPOWERS_AXP2101_CV_CHG_VOL_SET);
         if (val == -1)return false;
-        val &= 0xFC;
+        val &= 0xF8;
         return 0 == writeRegister(XPOWERS_AXP2101_CV_CHG_VOL_SET, val | opt);
     }
 
@@ -2371,7 +2446,7 @@ public:
      */
     uint8_t getChargeTargetVoltage(void)
     {
-        return (readRegister(XPOWERS_AXP2101_CV_CHG_VOL_SET) & 0x03);
+        return (readRegister(XPOWERS_AXP2101_CV_CHG_VOL_SET) & 0x07);
     }
 
 
@@ -2395,6 +2470,20 @@ public:
     uint8_t getBatteryParameter()
     {
         return  readRegister(XPOWERS_AXP2101_BAT_PARAME);
+    }
+
+    void fuelGaugeControl(bool writeROM, bool enable)
+    {
+        if (writeROM) {
+            clrRegisterBit(XPOWERS_AXP2101_FUEL_GAUGE_CTRL, 4);
+        } else {
+            setRegisterBit(XPOWERS_AXP2101_FUEL_GAUGE_CTRL, 4);
+        }
+        if (enable) {
+            setRegisterBit(XPOWERS_AXP2101_FUEL_GAUGE_CTRL, 0);
+        } else {
+            clrRegisterBit(XPOWERS_AXP2101_FUEL_GAUGE_CTRL, 0);
+        }
     }
 
     /*
@@ -2813,6 +2902,15 @@ protected:
     }
 
 private:
+
+    float resistance_to_temperature(float resistance, float SteinhartA,
+                                    float SteinhartB,
+                                    float SteinhartC)
+    {
+        float ln_r = log(resistance);
+        float t_inv = SteinhartA + SteinhartB * ln_r + SteinhartC * pow(ln_r, 3);
+        return (1.0f / t_inv) - 273.15f;
+    }
     uint8_t statusRegister[XPOWERS_AXP2101_INTSTS_CNT];
 };
 

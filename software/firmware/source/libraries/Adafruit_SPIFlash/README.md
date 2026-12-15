@@ -1,6 +1,6 @@
 # Adafruit SPI Flash
 
-[![Build Status](https://github.com/adafruit/Adafruit_SPIFlash/workflows/Build/badge.svg)](https://github.com/adafruit/Adafruit_SPIFlash/actions) [![License](https://img.shields.io/badge/license-MIT-brightgreen.svg)](https://opensource.org/licenses/MIT)
+[![Build Status](https://travis-ci.com/adafruit/Adafruit_SPIFlash.svg?branch=master)](https://travis-ci.com/adafruit/Adafruit_SPIFlash) [![License](https://img.shields.io/badge/license-MIT-brightgreen.svg)](https://opensource.org/licenses/MIT)
 
 Arduino library for external (Q)SPI flash device.
 
@@ -16,5 +16,5 @@ Arduino library for external (Q)SPI flash device.
 - Support SPI interfaces for all cores
 - Support QSPI interfaces for nRF52 and SAMD51
 - Support FRAM flash devices
-- Provide raw flash access APIs
+- Provie raw flash access APIs
 - Implement block device APIs from SdFat's BaseBlockDRiver with caching to facilitate FAT filesystem on flash device

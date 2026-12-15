@@ -1,6 +1,6 @@
 /*
  * WiFiHelper.cpp
- * Copyright (C) 2016-2022 Linar Yusupov
+ * Copyright (C) 2016-2026 Linar Yusupov
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -19,12 +19,16 @@
 #include <FS.h>
 #include <TimeLib.h>
 
-#include<Arduino.h>
-#include<WiFi.h>
-// can we now use WiFiStationDisconnected(WiFiEvent_t event, WiFiEventInfo_t info) ?
+#include "SoCHelper.h"
+
+#if defined(EXCLUDE_WIFI)
+void WiFi_setup()   {}
+void WiFi_loop()    {}
+size_t WiFi_Receive_UDP(uint8_t *buf, size_t max_size) { return 0; }
+void WiFi_fini()    {}
+#else
 
 #include "EEPROMHelper.h"
-#include "SoCHelper.h"
 #include "WiFiHelper.h"
 #include "TrafficHelper.h"
 #include "NMEAHelper.h"
@@ -32,6 +36,9 @@
 #include "WebHelper.h"
 
 #include "SkyView.h"
+
+String station_ssid = MY_ACCESSPOINT_SSID ;
+String station_psk  = MY_ACCESSPOINT_PSK ;
 
 String host_name = HOSTNAME;
 
@@ -62,7 +69,6 @@ char UDPpacketBuffer[UDP_PACKET_BUFSIZE]; // buffer to hold incoming packets
 
 static unsigned long WiFi_STA_TimeMarker = 0;
 static bool WiFi_STA_connected = false;
-static bool WiFi_STA_trying = false;
 
 #if defined(POWER_SAVING_WIFI_TIMEOUT)
 static unsigned long WiFi_No_Clients_Time_ms = 0;
@@ -86,79 +92,107 @@ size_t WiFi_Receive_UDP(uint8_t *buf, size_t max_size)
   }
 }
 
-void WiFi_Transmit_UDP(char *buf, size_t size)
-{
-    SoC->WiFi_Transmit_UDP(
-        (settings->protocol==PROTOCOL_GDL90 ? GDL90_DST_PORT : NMEA_UDP_PORT),
-          (byte *)buf, size);
-}
-
-#if 0   /* this does not seem to work */
-/* handle SoftAP connection and disconnection events */
-// https://techtutorialsx.com/2019/09/22/esp32-soft-ap-station-disconnected-event/
-
-void WiFiStationConnected(arduino_event_id_t event, arduino_event_info_t info){
-  Serial.print(F("WIFI: client connected to SoftAP"));
-  if (WiFi.status() != WL_CONNECTED) {
-    Serial.print(F("WIFI: pause trying to connect to hardAP"));
-    WiFi.enableSTA(false);
-  }
-}
-
-void WiFiStationDisconnected(arduino_event_id_t event, arduino_event_info_t info){
-  Serial.print(F("WIFI: client disconnected from SoftAP"));
-  Serial.print(F("WIFI: resume connecting to hardAP..."));
-  WiFi.enableSTA(true);
-}
-#endif
-
+/**
+ * @brief Arduino setup function.
+ */
 void WiFi_setup()
 {
-
+  char id_06x[8];
+  snprintf(id_06x, sizeof(id_06x),"%06x", SoC->getChipId() & 0x00FFFFFFU);
   // Set Hostname.
-  char chipID[8];
-  snprintf(chipID, 8, "%06x", (SoC->getChipId() & 0xFFFFFF));
-  host_name += chipID;
-  SoC->WiFi_hostname(host_name);
+  host_name += "-";
+  host_name += String(id_06x);
+
+  if (SoC->id == SOC_ESP8266     || SoC->id == SOC_RP2040     ||
+      SoC->id == SOC_RP2350_RISC || SoC->id == SOC_RP2350_ARM) {
+    WiFi.mode(WIFI_STA);
+    if (SoC->WiFi_hostname(host_name) == false) {
+      return;
+    }
+  } else { /* ESP32, -S2, -S3, -C3 */
+    SoC->WiFi_hostname(host_name);
+    WiFi.mode(WIFI_STA);
+    delay(10);
+  }
 
   // Print hostname.
   Serial.println("Hostname: " + host_name);
 
-  WiFiMode_t mode = (settings->connection == CON_WIFI_UDP ||
-                     settings->connection == CON_WIFI_TCP ) ?
-                     WIFI_AP_STA : WIFI_AP;
-                     // note: WIFI_AP_STA, not WIFI_STA
-  WiFi.mode(mode);
+  if (station_ssid.length() > 0) {
+    // ... Try to connect to WiFi station.
+    WiFi.begin(station_ssid.c_str(), station_psk.c_str());
 
-  SoC->WiFi_setOutputPower(WIFI_TX_POWER_MED); // 10 dB
-  // WiFi.setOutputPower(0); // 0 dB
-  //system_phy_set_max_tpw(4 * 0); // 0 dB
-  delay(10);
+    // ... Print SSID
+    Serial.print(F("SSID: "));
+    Serial.println(WiFi.SSID());
 
-  Serial.print(F("Setting soft-AP configuration ... "));
-  Serial.println(WiFi.softAPConfig(local_IP, gateway, subnet) ?
-    F("Ready") : F("Failed!"));
+    Serial.println(F("Wait for WiFi connection."));
 
-  Serial.print(F("Setting up soft-AP ... "));
-  Serial.println(WiFi.softAP(host_name.c_str(), ap_default_psk) ?
-    F("Ready") : F("Failed!"));
+    // ... Give Wi-Fi 10-20 seconds to connect to station.
+    unsigned long startTime = millis();
+    while (WiFi.status() != WL_CONNECTED &&
+           millis() - startTime < WIFI_STA_TIMEOUT)
+    {
+      Serial.write('.'); Serial.flush();
+      //Serial.print(WiFi.status());
+      delay(500);
+    }
+    Serial.println();
 
-#if 0
-  // Connect using combined STA & AP mode, but disconnect as STA while soft-AP utilized.
-  // Without this the soft-AP access is erratic while trying to also connect as STA.
-  WiFi.onEvent(WiFiStationConnected, (arduino_event_id_t) SYSTEM_EVENT_AP_STACONNECTED);
-  WiFi.onEvent(WiFiStationDisconnected, (arduino_event_id_t) SYSTEM_EVENT_AP_STADISCONNECTED);
-#endif
+    // Check connection
+    if (WiFi.status() == WL_CONNECTED) {
+      // ... print IP Address
+      Serial.print(F("IP address: "));
+      Serial.println(WiFi.localIP());
 
+      WiFi_STA_TimeMarker = millis();
+    } else {
+      Serial.println(F("Can not connect to WiFi station. Go into AP mode."));
+      WiFi.mode(WIFI_OFF);
+    }
+  }
+
+  if (WiFi.status() != WL_CONNECTED) {
+    WiFiMode_t mode = (settings->connection == CON_WIFI_UDP ||
+                       settings->connection == CON_WIFI_TCP ) ?
+                       WIFI_AP_STA : WIFI_AP;
+    WiFi.mode(mode);
+
+    SoC->WiFi_setOutputPower(WIFI_TX_POWER_MED); // 10 dB
+    // WiFi.setOutputPower(0); // 0 dB
+    //system_phy_set_max_tpw(4 * 0); // 0 dB
+    delay(10);
+
+    Serial.print(F("Setting soft-AP configuration ... "));
+    Serial.println(WiFi.softAPConfig(local_IP, gateway, subnet) ?
+      F("Ready") : F("Failed!"));
+
+    Serial.print(F("Setting soft-AP ... "));
+    Serial.println(WiFi.softAP(host_name.c_str(), ap_default_psk) ?
+      F("Ready") : F("Failed!"));
 #if defined(USE_DNS_SERVER)
-  // if DNSServer is started with "*" for domain name, it will reply with
-  // provided IP to all DNS request
-  dnsServer.start(DNS_PORT, "*", WiFi.softAPIP());
-  dns_active = true;
+    // if DNSServer is started with "*" for domain name, it will reply with
+    // provided IP to all DNS request
+    dnsServer.start(DNS_PORT, "*", WiFi.softAPIP());
+    dns_active = true;
 #endif
+    Serial.print(F("IP address: "));
+    Serial.println(WiFi.softAPIP());
 
-  Serial.print(F("Soft-AP IP address: "));
-  Serial.println(WiFi.softAPIP());
+    if (settings->connection == CON_WIFI_UDP ||
+        settings->connection == CON_WIFI_TCP ) {
+      if (strnlen(settings->server, sizeof(settings->server)) > 0 &&
+          strnlen(settings->key,  sizeof(settings->key))  > 0) {
+        WiFi.begin(settings->server, settings->key);
+
+        Serial.print(F("Wait for WiFi connection to "));
+        Serial.print(settings->server);
+        Serial.println(F(" AP..."));
+      }
+
+      WiFi_STA_TimeMarker = millis();
+    }
+  }
 
   if (settings->connection == CON_WIFI_UDP) {
     switch (settings->protocol)
@@ -181,22 +215,6 @@ void WiFi_setup()
     }
   }
 
-  if (settings->connection == CON_WIFI_UDP ||
-      settings->connection == CON_WIFI_TCP ) {
-    if (strnlen(settings->server, sizeof(settings->server)) > 0 &&
-        strnlen(settings->key,  sizeof(settings->key))  > 0) {
-      WiFi.begin(settings->server, settings->key);
-
-      Serial.print(F("Waiting for WiFi connection to "));
-      Serial.print(settings->server);
-      Serial.println(F(" AP..."));
-    }
-
-    WiFi_STA_connected = false;
-    WiFi_STA_trying = true;
-    WiFi_STA_TimeMarker = millis();
-  }
-
 #if defined(POWER_SAVING_WIFI_TIMEOUT)
   WiFi_No_Clients_Time_ms = millis();
 #endif
@@ -206,46 +224,29 @@ void WiFi_loop()
 {
   if (settings->connection == CON_WIFI_UDP ||
       settings->connection == CON_WIFI_TCP ) {
-    if (WiFi.status() == WL_CONNECTED) {
-      if (WiFi_STA_connected == false) {
-        WiFi_STA_connected = true;
-        WiFi_STA_trying = false;
-        Serial.print(F("Connected to WiFi AP "));
-        Serial.println(settings->server);
-        Serial.print(F("IP address: "));
-        Serial.println(WiFi.localIP());
+    if (WiFi.status() != WL_CONNECTED) {
+#if 0
+      if (millis() - WiFi_STA_TimeMarker > 2000) {
+        Serial.print(".");
+        WiFi_STA_TimeMarker = millis();
       }
-    } else {
+#endif
       if (WiFi_STA_connected == true) {
         WiFi_STA_connected = false;
         Serial.print(F("Disconnected from WiFi AP "));
         Serial.println(settings->server);
-        WiFi.reconnect();         // this works!
-        WiFi_STA_trying = true;
-        WiFi_STA_TimeMarker = millis();
+      }
+    } else {
+      if (WiFi_STA_connected == false) {
+        Serial.println("");
+        Serial.print(F("Connected to WiFi AP "));
+        Serial.println(settings->server);
+        Serial.print(F("IP address: "));
+        Serial.println(WiFi.localIP());
+        WiFi_STA_connected = true;
       }
     }
-
-#if 1
-    /* a solution that does not depend on event handlers */
-    if (WiFi_STA_connected == false) {
-      if (millis() - WiFi_STA_TimeMarker > (WiFi_STA_trying ? 3000 : 6000)) {
-        if (WiFi_STA_trying) {
-          //Serial.println("Pausing STA connection attempt to give soft-AP a chance");
-          WiFi.enableSTA(false);
-          WiFi_STA_trying = false;
-        } else {
-          //Serial.println("Resuming STA connection attempt");
-          WiFi.enableSTA(true);
-          WiFi.reconnect();
-          WiFi_STA_trying = true;
-        }
-        WiFi_STA_TimeMarker = millis();
-      }
-    }
-#endif
   }
-
 #if defined(USE_DNS_SERVER)
   if (dns_active) {
     dnsServer.processNextRequest();
@@ -253,15 +254,24 @@ void WiFi_loop()
 #endif
 
 #if defined(POWER_SAVING_WIFI_TIMEOUT)
-  if ((settings->power_save & POWER_SAVE_WIFI)
-       && WiFi.getMode() == WIFI_AP
-       && settings->connection != CON_WIFI_UDP && settings->connection != CON_WIFI_TCP
-       && settings->bridge != BRIDGE_UDP && settings->bridge != BRIDGE_TCP) {
+  if ((settings->power_save & POWER_SAVE_WIFI) && WiFi.getMode() == WIFI_AP) {
     if (SoC->WiFi_clients_count() == 0) {
       if ((millis() - WiFi_No_Clients_Time_ms) > POWER_SAVING_WIFI_TIMEOUT) {
-        Web_fini();
-        WiFi_fini();
-        Serial.println(F("WIFI OFF"));
+        if ((SoC->id == SOC_RP2040      ||
+             SoC->id == SOC_RP2350_RISC ||
+             SoC->id == SOC_RP2350_ARM) &&
+            (settings->connection == CON_BLUETOOTH_SPP ||
+             settings->connection == CON_BLUETOOTH_LE)) {
+          /* TBD */
+          /* https://github.com/earlephilhower/arduino-pico/issues/1480 */
+        } else {
+          Web_fini();
+          WiFi_fini();
+
+          if (settings->protocol == PROTOCOL_NMEA) {
+            Serial.println(F("$PSRFS,WIFI_OFF"));
+          }
+        }
       }
     } else {
       WiFi_No_Clients_Time_ms = millis();
@@ -278,3 +288,5 @@ void WiFi_fini()
 
   WiFi.mode(WIFI_OFF);
 }
+
+#endif /* EXCLUDE_WIFI */

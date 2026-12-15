@@ -1,6 +1,6 @@
 /*
  * OTAHelper.cpp
- * Copyright (C) 2016-2021 Linar Yusupov
+ * Copyright (C) 2016-2026 Linar Yusupov
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -18,12 +18,11 @@
 
 #include "SoC.h"
 
-#if defined(EXCLUDE_WIFI)
+#if defined(EXCLUDE_WIFI) || defined(EXCLUDE_OTA)
 void OTA_setup()    {}
 void OTA_loop()     {}
 #else
 
-#include <FS.h>
 #include <ArduinoOTA.h>
 
 #include "OTA.h"
@@ -42,6 +41,7 @@ void OTA_setup()
   // ArduinoOTA.setPassword((const char *)"123");
 
   ArduinoOTA.onStart([]() {
+    SoC->WDT_fini();
     Serial.println(F("Start"));
   });
   ArduinoOTA.onEnd([]() {

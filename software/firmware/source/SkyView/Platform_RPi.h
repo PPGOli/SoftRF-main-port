@@ -1,6 +1,6 @@
 /*
  * Platform_RPi.h
- * Copyright (C) 2018-2021 Linar Yusupov
+ * Copyright (C) 2018-2026 Linar Yusupov
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -27,14 +27,30 @@
 /* Maximum of tracked flying objects is now SoC-specific constant */
 #define MAX_TRACKING_OBJECTS    9
 
+#define EEPROM_commit()         {}
+
 #define PCM_DEVICE              "default"
 #define WAV_FILE_PREFIX         "Audio/"
 
+#define HTTP_SRV_PORT           8081 /* port 8080 can cause conflict with dump1090 */
+
 /* Waveshare Pi HAT 2.7" buttons mapping */
+
+#if defined(USE_LGPIO)
+#define SOC_GPIO_BUTTON_MODE    5
+#define SOC_GPIO_BUTTON_UP      6
+#define SOC_GPIO_BUTTON_DOWN    13
+#define SOC_GPIO_BUTTON_4       19
+#else
 #define SOC_GPIO_BUTTON_MODE    RPI_V2_GPIO_P1_29
 #define SOC_GPIO_BUTTON_UP      RPI_V2_GPIO_P1_31
 #define SOC_GPIO_BUTTON_DOWN    RPI_V2_GPIO_P1_33
 #define SOC_GPIO_BUTTON_4       RPI_V2_GPIO_P1_35
+#endif /* GPIO */
+
+#define EXCLUDE_WIFI
+#define EXCLUDE_ETHERNET
+//#define EXCLUDE_EEPROM
 
 extern TTYSerial SerialInput;
 

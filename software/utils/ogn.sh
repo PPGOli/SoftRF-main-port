@@ -3,7 +3,7 @@
 #
 # ogn.sh
 #
-# Copyright (C) 2019-2021 Linar Yusupov
+# Copyright (C) 2019-2026 Linar Yusupov
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -22,13 +22,22 @@ FILENAME=ogn
 
 GAWK=gawk/$FILENAME.gawk
 SQL=sql/$FILENAME.sql
+PTN=python/$FILENAME.py
 
+RAW=$FILENAME.raw
 CSV=$FILENAME.csv
 DB=$FILENAME.db
 
 URL="http://ddb.glidernet.org/download/?t=1"
 
 rm -f $CSV $DB
-wget -q -O - $URL | tail -n +2 | gawk -f $GAWK > $CSV
+wget -q -O - $URL | tail -n +2 > $RAW
+
+cat $RAW | gawk -v id_type=int -f $GAWK > $CSV
 sqlite3 -init $SQL $DB .exit
 rm -f $CSV
+# wget -q -O - $URL > $CSV
+# cat $RAW | gawk -v id_type=hex -f $GAWK > $CSV
+cat $RAW | gawk -v id_type=hex -f $GAWK | grep -v -e ",Paraglider,,," -e ",HangGlider,,," -e ",Ultralight,,," -e ",Unknown,,," -e ",Drone/UAV,,," -e ",Other,,," > $CSV
+python2 $PTN
+rm -f $CSV $RAW

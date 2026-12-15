@@ -1,6 +1,6 @@
 /*
  * Platform_AVR.cpp
- * Copyright (C) 2021-2022 Linar Yusupov
+ * Copyright (C) 2021-2026 Linar Yusupov
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -43,7 +43,7 @@ lmic_pinmap lmic_pins = {
     .rxe = LMIC_UNUSED_PIN,
     .rst = SOC_GPIO_PIN_RST,
     .dio = {LMIC_UNUSED_PIN, LMIC_UNUSED_PIN, LMIC_UNUSED_PIN},
-    .busy = LMIC_UNUSED_PIN,
+    .busy = SOC_GPIO_PIN_BUSY,
     .tcxo = LMIC_UNUSED_PIN,
 };
 
@@ -80,6 +80,10 @@ static void AVR_setup()
   }
 
   Serial.begin(SERIAL_OUT_BR, SERIAL_OUT_BITS);
+
+#if defined(USE_RADIOLIB)
+  lmic_pins.dio[0] = SOC_GPIO_PIN_DIO1;
+#endif /* USE_RADIOLIB */
 }
 
 static void AVR_post_init()
@@ -286,6 +290,11 @@ static void AVR_EEPROM_extension(int cmd)
 #endif /* EXCLUDE_TEST_MODE */
         ) {
       settings->mode = SOFTRF_MODE_NORMAL;
+    }
+
+    /* AUTO and UK RF bands are deprecated since Release v1.3 */
+    if (settings->band == RF_BAND_AUTO || settings->band == RF_BAND_UK) {
+      settings->band = RF_BAND_EU;
     }
   }
 }
@@ -508,6 +517,11 @@ static void AVR_Button_fini()
 #endif /* SOC_GPIO_PIN_BUTTON != SOC_UNUSED_PIN */
 }
 
+static void AVR_TTS(char *message)
+{
+
+}
+
 static void AVR_USB_setup()
 {
   if (USBSerial && USBSerial != Serial) {
@@ -615,6 +629,7 @@ const SoC_ops_t AVR_ops = {
   AVR_Button_setup,
   AVR_Button_loop,
   AVR_Button_fini,
+  AVR_TTS,
   NULL
 };
 

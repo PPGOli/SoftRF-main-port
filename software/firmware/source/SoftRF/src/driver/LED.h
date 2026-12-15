@@ -1,6 +1,6 @@
 /*
  * LEDHelper.h
- * Copyright (C) 2016-2022 Linar Yusupov
+ * Copyright (C) 2016-2026 Linar Yusupov
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -21,7 +21,7 @@
 
 #include "../system/SoC.h"
 #include "GNSS.h"
-#include "Settings.h"
+#include "EEPROM.h"
 
 #define STATUS_LED_NUM  4
 //#define RING_LED_NUM (ESP.getChipId() == 0xeacdd ? 12 : 8)
@@ -62,15 +62,21 @@ enum
 enum
 {
 	DISPLAY_NONE,
-	DISPLAY_OLED_HELTEC, /* 0.96", 128X64, SSD1306, RST */
-	DISPLAY_OLED_TTGO,   /* 0.96", 128X64, SSD1306 */
-	DISPLAY_OLED_0_49,   /* 0.49",  64X32, SSD1306 */
-	DISPLAY_OLED_1_3,    /* 1.3" , 128X64, SH1106  */
+	DISPLAY_OLED_HELTEC, /* 0.96", 128x64, SSD1306, RST */
+	DISPLAY_OLED_TTGO,   /* 0.96", 128x64, SSD1306 */
+	DISPLAY_OLED_0_49,   /* 0.49",  64x32, SSD1306 */
+	DISPLAY_OLED_1_3,    /* 1.3" , 128x64, SH1106  */
 	DISPLAY_TFT_TTGO_240,
 	DISPLAY_TFT_TTGO_135,
+	DISPLAY_TFT_HELTEC_80,
 	DISPLAY_TFT_PORTAPACK,
+	DISPLAY_TFT_WIRELESSTAG_7, /* 7.0", 1024x600, EK79007 */
+	DISPLAY_TFT_LILYGO_4_05,  /* 4.05", 540x1168, HI8561  */
+	DISPLAY_AMOLED_LILYGO_4_1, /* 4.1", 568x1232, RM69A10 */
 	DISPLAY_EPD_2_7,
 	DISPLAY_EPD_1_54,
+	DISPLAY_EPD_2_13,
+	DISPLAY_EPD_3_71,
 };
 
 void LED_setup();
@@ -78,7 +84,5 @@ void LED_test();
 void LED_DisplayTraffic();
 void LED_Clear();
 void LED_loop();
-
-extern uint32_t tx_packets_counter, rx_packets_counter;
 
 #endif /* LEDHELPER_H */

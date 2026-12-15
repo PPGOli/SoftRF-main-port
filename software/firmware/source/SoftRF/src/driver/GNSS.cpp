@@ -1,6 +1,6 @@
 /*
  * GNSSHelper.cpp
- * Copyright (C) 2016-2022 Linar Yusupov
+ * Copyright (C) 2016-2026 Linar Yusupov
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -16,34 +16,24 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
-// this file based on v1.2.
-
 #if defined(ARDUINO)
 #include <Arduino.h>
 #endif
 #include <TimeLib.h>
 
-#include "../system/SoC.h"
-#include "../TrafficHelper.h"
 #include "GNSS.h"
-#include "Settings.h"
-#include "Filesys.h"
+#include "EEPROM.h"
 #include "../protocol/data/NMEA.h"
-#include "../system/Time.h"
+#include "../system/SoC.h"
 #include "WiFi.h"
 #include "RF.h"
+#include "../protocol/data/FNF.h"
 #include "Battery.h"
 #include "../protocol/data/D1090.h"
 
-#if defined(USE_EGM96)
-//#include <egm96s.h>
-#if defined(FILESYS)
-//#include "SPIFFS.h"
-#endif
-static float geo_sep_from_file = 0.0;
-#endif
-
-//#define DO_GNSS_DEBUG
+#if !defined(EXCLUDE_EGM96)
+#include <egm96s.h>
+#endif /* EXCLUDE_EGM96 */
 
 #if !defined(DO_GNSS_DEBUG)
 #define GNSS_DEBUG_PRINT
@@ -57,57 +47,8 @@ static float geo_sep_from_file = 0.0;
 #define GNSS_FLUSH()        Serial_GNSS_Out.flush()
 #endif
 
-// since last PPS:
-bool gnss_new_fix  = false;
-bool gnss_new_time = false;
-bool gnss_time_from_rmc = false;
-uint32_t latest_Commit_Time = 0;   // millis() at first Time-commit after last PPS
-
-bool gnss_needs_reset = false;
-
-static bool is_prime_mk2 = false;
-gnss_id_t gnss_id = GNSS_MODULE_NONE;
-
-uint32_t GNSSTimeSyncMarker = 0;
+unsigned long GNSSTimeSyncMarker = 0;
 volatile unsigned long PPS_TimeMarker = 0;
-
-#if defined(ESP32)
-static uint8_t get_pps_pin()
-{
-    if (hw_info.model == SOFTRF_MODEL_PRIME_MK3)
-        return SOC_GPIO_PIN_S3_GNSS_PPS;
-    if (hw_info.model == SOFTRF_MODEL_PRIME_MK2) {
-        if (settings->gnss_pins == EXT_GNSS_NONE) {
-            if (hw_info.revision >= 8 || settings->ppswire)
-                return SOC_GPIO_PIN_TBEAM_V08_PPS;
-        } else if (settings->ppswire == 1) {
-            // does not happen since settings.cpp Adjust_Settings() converts that to VP
-            if (hw_info.revision < 8) {
-                if (settings->gnss_pins == EXT_GNSS_39_4)
-                    return SOC_GPIO_PIN_VOICE;   // pin 25 for PPS - VP is used for rx
-                if (settings->baudrate2 != BAUD_DEFAULT) {
-                    // if VP is used for aux serial, use pin 25 for PPS if possible
-                    if (settings->gnss_pins == EXT_GNSS_13_2)
-                        return SOC_GPIO_PIN_VOICE;
-                    return SOC_UNUSED_PIN;
-                }
-            } else {   // hw_info.revision >= 8
-                if (settings->sd_card == SD_CARD_13_VP) {
-                    if (settings->voice == VOICE_OFF && settings->strobe == STROBE_OFF)
-                        return SOC_GPIO_PIN_VOICE;   // pin 25 for PPS
-                    return SOC_UNUSED_PIN;
-                }
-            }
-            return Serial0AltRxPin;     // "VP" pin used for external GNSS PPS
-        } else if (settings->ppswire) {
-            return settings->ppswire;   // specifies actual GPIO number
-        }
-    }
-    return SOC_UNUSED_PIN;
-}
-#else
-static uint8_t get_pps_pin() { return SOC_GPIO_PIN_GNSS_PPS; }
-#endif
 
 const gnss_chip_ops_t *gnss_chip = NULL;
 extern const gnss_chip_ops_t goke_ops; /* forward declaration */
@@ -115,7 +56,11 @@ extern const gnss_chip_ops_t goke_ops; /* forward declaration */
 boolean gnss_set_sucess = false ;
 TinyGPSPlus gnss;  // Create an Instance of the TinyGPS++ object called gnss
 
+#if defined(SOFTRF_ENABLE_FNF)
+uint8_t GNSSbuf[300]; // accommodates FANET command lines as well as GNSS data
+#else
 uint8_t GNSSbuf[250]; // at least 3 lines of 80 characters each
+#endif
                       // and 40+30*N bytes for "UBX-MON-VER" payload
 
 int GNSS_cnt           = 0;
@@ -130,22 +75,25 @@ const char *GNSS_name[] = {
   [GNSS_MODULE_U9]      = "U9",
   [GNSS_MODULE_U10]     = "U10",
   [GNSS_MODULE_U11]     = "U11",
+  [GNSS_MODULE_U12]     = "U12",
   [GNSS_MODULE_MAV]     = "MAV",
   [GNSS_MODULE_SONY]    = "SONY",
   [GNSS_MODULE_AT65]    = "AT65",
   [GNSS_MODULE_MT33]    = "MT33",
   [GNSS_MODULE_GOKE]    = "GOKE",
+  [GNSS_MODULE_UC65]    = "UC65",
   [GNSS_MODULE_AG33]    = "AG33"
 };
 
 #if defined(ENABLE_GNSS_STATS)
 /*
- * Stats collected by Linar:
  * Sony: GGA -  24 , RMC -  38
- * L76K: GGA -  70+, RMC - 135+    // == AT65
+ * L76K: GGA -  70+, RMC - 135+
  * Goke: GGA - 185+, RMC - 265+
  * Neo6: GGA - 138 , RMC -  67
  * MT33: GGA -  48 , RMC - 175
+ * UC65: GGA -  35 , RMC -  29
+ * AG33: GGA - TBD , RMC - TBD
  */
 
 gnss_stat_t gnss_stats;
@@ -248,48 +196,14 @@ const gnss_chip_ops_t generic_nmea_ops = {
 };
 
 #if !defined(EXCLUDE_GNSS_UBLOX)
-
  /* CFG-MSG */
-// by default enable: RMC & GGA only
-// for Stratux and SkyDemon enable: RMC, GGA, GSA, GST, GSV; disable: GLL, VTG
-const uint8_t enaRMC[] PROGMEM = {0xF0, 0x04, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01}; // enable RMC
-const uint8_t enaGGA[] PROGMEM = {0xF0, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01}; // enable GGA
-const uint8_t enaGSA[] PROGMEM = {0xF0, 0x02, 0x00, 0x05, 0x00, 0x00, 0x00, 0x01}; // enable GSA
-const uint8_t disGSA[] PROGMEM = {0xF0, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01}; // disable GSA
-const uint8_t enaGST[] PROGMEM = {0xF0, 0x07, 0x00, 0x05, 0x00, 0x00, 0x00, 0x01}; // enable GST
-const uint8_t disGST[] PROGMEM = {0xF0, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01}; // disable GST
-const uint8_t enaGSV[] PROGMEM = {0xF0, 0x03, 0x00, 0x05, 0x00, 0x00, 0x00, 0x01}; // enable GSV
-const uint8_t disGSV[] PROGMEM = {0xF0, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01}; // disable GSV
-const uint8_t disVTG[] PROGMEM = {0xF0, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01}; // disable VTG
-const uint8_t disGLL[] PROGMEM = {0xF0, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01}; // disable GLL
-
-/* Stratux Setup: enable GPS & Galileo & Glonass for u-blox 8 */
-/* error on u-blox 6 can be ignored */
-const uint8_t setGNSS_U8[] PROGMEM = {0x00, 0x00, 0xFF, 0x07,
-                                      0x00, 0x08, 0x10, 0x00, 0x01, 0x00, 0x01, 0x01,  /* GPS */
-                                      0x01, 0x01, 0x03, 0x00, 0x01, 0x00, 0x01, 0x01,  /* SBAS */
-                                      0x02, 0x08, 0x08, 0x00, 0x01, 0x00, 0x01, 0x01,  /* Galileo */
-                                      0x04, 0x00, 0x08, 0x00, 0x00, 0x00, 0x01, 0x01,  /* IMES */
-                                      0x03, 0x08, 0x10, 0x00, 0x00, 0x00, 0x01, 0x01,  /* Beidou */
-                                      0x05, 0x01, 0x03, 0x00, 0x01, 0x00, 0x01, 0x01,  /* QZSS */
-                                      0x06, 0x08, 0x10, 0x00, 0x01, 0x00, 0x01, 0x01}; /* Glonass */
-
-/* Stratux Setup: set NMEA protocol version and numbering for u-blox 8: NMEA protocol v4.0 extended */
-/* error on u-blox 6 can be ignored */
-const uint8_t setNMEA_U8[] PROGMEM = {0x00, 0x40, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00,
-                                      0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00,
-                                      0x00, 0x00, 0x00, 0x00};
-
- /* Stratux Setup: configure SBAS  for u-blox 6 & 8 - disable integrity, enable auto-scan */
-const uint8_t setSBAS[] PROGMEM = {0x01, 0x03, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00};
-
+const uint8_t setGLL[] PROGMEM = {0xF0, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01};
+const uint8_t setGSV[] PROGMEM = {0xF0, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01};
+const uint8_t setVTG[] PROGMEM = {0xF0, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01};
+const uint8_t setGSA[] PROGMEM = {0xF0, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01};
  /* CFG-PRT */
 uint8_t setBR[] = {0x01, 0x00, 0x00, 0x00, 0xD0, 0x08, 0x00, 0x00, 0x00, 0x96,
                    0x00, 0x00, 0x07, 0x00, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00};
-
-//const setBR9600[] = 
-//B5 62 06 00 14 00 01 00 00 00 10 00 00 00 80 25 00 00 03 00 02 00 00 00 00 00 D5 17
-//B5 62 06 09 0D 00 58 2D 77 05 03 00 00 00 68 2D 77 05 07 38 E9
 
 const uint8_t setNav5[] PROGMEM = {0xFF, 0xFF, 0x07, 0x03, 0x00, 0x00, 0x00, 0x00,
                                    0x10, 0x27, 0x00, 0x00, 0x05, 0x00, 0xFA, 0x00,
@@ -297,57 +211,39 @@ const uint8_t setNav5[] PROGMEM = {0xFF, 0xFF, 0x07, 0x03, 0x00, 0x00, 0x00, 0x0
                                    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
                                    0x00, 0x00, 0x00, 0x00};
 
- /* CFG-RST */
-const uint8_t CFG_RST[12] PROGMEM = { 0xb5, 0x62, 0x06, 0x04,
-                                      0x04, 0x00,     // payload is 4 bytes
-                                      0x00, 0x00,     // navBbrMask (hot start)
-                                      0x01,           // resetMode   
-                                      0x00, 0x0F, 0x66};
+const uint8_t CFG_RST[12] PROGMEM = { 0xb5, 0x62, 0x06, 0x04, 0x04, 0x00, 0x00,
+                                      0x00, 0x01, 0x00, 0x0F, 0x66};
 
- /* CFG-RST */
-//const uint8_t CFG_RST_COLD[12] PROGMEM = { 0xB5, 0x62, 0x06, 0x04,
-//                                           0x04, 0x00,     // payload is 4 bytes
-//                                           0xFF, 0xB9,     // navBbrMask
-//                                           0x00,           // resetMode 0x00 = Hardware reset
-//                                           0x00, 0xC6, 0x8B };
-
-const uint8_t CFG_RST_COLD[] PROGMEM = { 0xFF, 0xB9, 0x00, 0x00 };
-const uint8_t CFG_RST_WARM[] PROGMEM = { 0x01, 0x00, 0x00, 0x00 };
-const uint8_t CFG_RST_HOT[]  PROGMEM = { 0x00, 0x00, 0x00, 0x00 };
+const uint8_t CFG_RST_COLD[12] PROGMEM = { 0xB5, 0x62, 0x06, 0x04, 0x04, 0x00,
+                                           0xFF, 0xB9, 0x00, 0x00, 0xC6, 0x8B };
 
 const uint8_t RXM_PMREQ_OFF[16] PROGMEM = {0xb5, 0x62, 0x02, 0x41, 0x08, 0x00,
                                            0x00, 0x00, 0x00, 0x00, 0x02, 0x00,
                                            0x00, 0x00, 0x4d, 0x3b};
  /* CFG-CFG */
-//const uint8_t factoryUBX[] PROGMEM = { 0xB5, 0x62, 0x06, 0x09,
-//                                       0x0D, 0x00,              // payload is 13 bytes
-//                                       0xFF, 0xFB, 0x00, 0x00,  // clearMask
-//                                       0x00, 0x00, 0x00, 0x00,  // saveMask
-//                                       0xFF, 0xFF, 0x00, 0x00,  // loadMask
-//                                       0x17,                    // deviceMask
-//                                       0x2B, 0x7E } ;
-// 
-// adapted code from github.com/Xinyuan-LilyGO/LilyGo-LoRa-Series/tree/master/examples/GPS/UBlox_Recovery
-//
-//const uint8_t cfg_clear2[] PROGMEM = {0xB5, 0x62, 0x06, 0x09, 0x0D, 0x00, 0xFF, 0xFF, 0x00, 0x00,
-//                                  0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x1C, 0xA2};
-const uint8_t cfg_clear2[] PROGMEM =
-  { 0xFF, 0xFB, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02 };
-//{ 0xFF, 0xFF, 0x00, 0x00, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02 };
-//const uint8_t cfg_clear4[] PROGMEM = {0xB5, 0x62, 0x06, 0x09, 0x0D, 0x00, 0xFF, 0xFF, 0x00, 0x00,
-//                                  0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0x1B, 0xA1};
-const uint8_t cfg_clear4[] PROGMEM =
-  { 0xFF, 0xFB, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04 };
-//{ 0xFF, 0xFF, 0x00, 0x00, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04 };
-//const uint8_t cfg_clear1[] PROGMEM = {0xB5, 0x62, 0x06, 0x09, 0x0D, 0x00, 0xFF, 0xFF, 0x00, 0x00,
-//                                  0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x1B, 0xA1};
-const uint8_t cfg_clear1[] PROGMEM =
-  { 0xFF, 0xFB, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01 };
-//{ 0xFF, 0xFF, 0x00, 0x00, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01 };
-//const uint8_t cfg_load3[]  PROGMEM = {0xB5, 0x62, 0x06, 0x09, 0x0D, 0x00, 0x00, 0x00, 0x00, 0x00,
-//                                  0x00, 0x00, 0x00, 0x00, 0xFF, 0xFF, 0x00, 0x00, 0x07, 0x21, 0xB7};
-const uint8_t cfg_load3[]  PROGMEM =
- { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xFF, 0xFF, 0x00, 0x00, 0x07 };
+const uint8_t factoryUBX[] PROGMEM = { 0xB5, 0x62, 0x06, 0x09, 0x0D, 0x00, 0xFF,
+                                       0xFB, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                                       0xFF, 0xFF, 0x00, 0x00, 0x17, 0x2B, 0x7E } ;
+#if defined(USE_U10_EXT)
+static byte _ulox_version_cache = GNSS_MODULE_NMEA;
+const uint8_t CFG_SIGNAL[] PROGMEM = { 0xB5, 0x62, 0x06, 0x8A, 0x4A,
+                                       0x00, 0x01, 0x01, 0x00, 0x00,
+                      /* GPS  L1C/A */ 0x01, 0x00, 0x31, 0x10, 0x01,
+                      /* SBAS L1C/A */ 0x05, 0x00, 0x31, 0x10, 0x01,
+                      /* Galileo E1 */ 0x07, 0x00, 0x31, 0x10, 0x01,
+                      /* BeiDou B1I */ 0x0D, 0x00, 0x31, 0x10, 0x00,
+                      /* BeiDou B1C */ 0x0F, 0x00, 0x31, 0x10, 0x01,
+                      /* QZSS L1C/A */ 0x12, 0x00, 0x31, 0x10, 0x01,
+                      /* QZSS   L1S */ 0x14, 0x00, 0x31, 0x10, 0x01,
+                      /* GLONASS L1 */ 0x18, 0x00, 0x31, 0x10, 0x01,
+                      /* GPS     EN */ 0x1F, 0x00, 0x31, 0x10, 0x01,
+                      /* SBAS    EN */ 0x20, 0x00, 0x31, 0x10, 0x01,
+                      /* Galileo EN */ 0x21, 0x00, 0x31, 0x10, 0x01,
+                      /* BeiDou  EN */ 0x22, 0x00, 0x31, 0x10, 0x01,
+                      /* QZSS    EN */ 0x24, 0x00, 0x31, 0x10, 0x01,
+                      /* GLONASS EN */ 0x25, 0x00, 0x31, 0x10, 0x01,
+                                       0xA9, 0xC3 } ;
+#endif /* USE_U10_EXT */
 
 #if defined(USE_GNSS_PSM)
 static bool gnss_psm_active = false;
@@ -361,8 +257,8 @@ const uint8_t RXM_PSM[] PROGMEM  = {0xB5, 0x62, 0x06, 0x11, 0x02, 0x00, 0x08, 0x
 
 uint8_t makeUBXCFG(uint8_t cl, uint8_t id, uint8_t msglen, const uint8_t *msg)
 {
-  if (msglen > (sizeof(GNSSbuf) - 8) ) {
-    msglen = sizeof(GNSSbuf) - 8;
+  if (msglen > 242) {
+    msglen = 242;
   }
 
   // Construct the UBX packet
@@ -386,27 +282,20 @@ uint8_t makeUBXCFG(uint8_t cl, uint8_t id, uint8_t msglen, const uint8_t *msg)
     GNSSbuf[6+msglen] += GNSSbuf[6+i];
     GNSSbuf[7+msglen] += GNSSbuf[6+msglen];
   }
-  GNSS_DEBUG_PRINT("prepared:");
-  for (int i = 0; i < msglen+8; i++) {
-    GNSS_DEBUG_PRINT(GNSSbuf[i], HEX);
-    GNSS_DEBUG_PRINT(",");
-  }
-  GNSS_DEBUG_PRINTLN("");
   return (msglen + 8);
 }
 
-// Send a byte array of UBX protocol to the GPS
+// Send a byte array of UBX protocol to the GNSS
 static void sendUBX(const uint8_t *MSG, uint8_t len) {
   for (int i = 0; i < len; i++) {
     Serial_GNSS_Out.write( MSG[i]);
     GNSS_DEBUG_PRINT(MSG[i], HEX);
-    GNSS_DEBUG_PRINT(",");
   }
-  GNSS_DEBUG_PRINTLN("");
-//  Serial_GNSS_Out.println();
+
+  GNSS_FLUSH();
 }
 
-// Calculate expected UBX ACK packet and parse UBX response from GPS
+// Calculate expected UBX ACK packet and parse UBX response from GNSS
 static boolean getUBX_ACK(uint8_t cl, uint8_t id) {
   uint8_t b;
   uint8_t ackByteID = 0;
@@ -423,15 +312,11 @@ static boolean getUBX_ACK(uint8_t cl, uint8_t id) {
     if (ackByteID > 9) {
       // All packets in order!
       GNSS_DEBUG_PRINTLN(F(" (SUCCESS!)"));
-if (settings->debug_flags) {
-Serial.print(F("getUBX_ACK() got response after ms: "));
-Serial.println(millis() - startTime);
-}
       return true;
     }
 
     // Timeout if no valid response in 2 seconds
-    if (millis() - startTime > 4000) {       // 2000 is too short!
+    if (millis() - startTime > 2000) {
       GNSS_DEBUG_PRINTLN(F(" (FAILED!)"));
       return false;
     }
@@ -439,16 +324,11 @@ Serial.println(millis() - startTime);
     // Make sure data is available to read
     if (Serial_GNSS_In.available()) {
       b = Serial_GNSS_In.read();
-      GNSS_DEBUG_PRINT(b, HEX);
-      if (b == 0xA)
-          GNSS_DEBUG_PRINTLN("");
-      else
-          GNSS_DEBUG_PRINT(",");
 
       // Check that bytes arrive in sequence as per expected ACK packet
       if (b == GNSSbuf[ackByteID]) {
         ackByteID++;
-        //GNSS_DEBUG_PRINT(b, HEX);
+        GNSS_DEBUG_PRINT(b, HEX);
       }
       else {
         ackByteID = 0;  // Reset and look again, invalid order
@@ -486,132 +366,74 @@ static void setup_UBX()
   SoC->swSer_begin(baudrate);
 #endif
 
-  if (gnss_id == GNSS_MODULE_U8) {
-
-    GNSS_DEBUG_PRINTLN(F("Setting GNSS configuration"));
-
-    msglen = makeUBXCFG(0x06, 0x3E, sizeof(setGNSS_U8), setGNSS_U8);
-    sendUBX(GNSSbuf, msglen);
-    gnss_set_sucess = getUBX_ACK(0x06, 0x3E);
-    if (!gnss_set_sucess) {
-      //GNSS_DEBUG_PRINTLN(F("WARNING: Unable to set GNSS configuration"));
-      Serial.println(F("WARNING: Unable to set GNSS configuration"));
-    }
-
-    GNSS_DEBUG_PRINTLN(F("Setting NMEA version 4.0 extended"));
-
-    msglen = makeUBXCFG(0x06, 0x17, sizeof(setNMEA_U8), setNMEA_U8);
-    sendUBX(GNSSbuf, msglen);
-    gnss_set_sucess = getUBX_ACK(0x06, 0x17);
-    if (!gnss_set_sucess) {
-      //GNSS_DEBUG_PRINTLN(F("WARNING: Unable to set NMEA version 4.0 extended"));
-      Serial.println(F("WARNING: Unable to set NMEA version 4.0 extended"));
-    }
-
-  }
-
-  GNSS_DEBUG_PRINTLN(F("Setting SBAS"));
-
-  msglen = makeUBXCFG(0x06, 0x16, sizeof(setSBAS), setSBAS);
-  sendUBX(GNSSbuf, msglen);
-  gnss_set_sucess = getUBX_ACK(0x06, 0x16);
-  if (!gnss_set_sucess) {
-    //GNSS_DEBUG_PRINTLN(F("WARNING: Unable to set SBAS"));
-    Serial.println(F("WARNING: Unable to set SBAS"));
-  }
-
   GNSS_DEBUG_PRINTLN(F("Airborne <2g navigation mode: "));
 
   // Set the navigation mode (Airborne, < 2g)
   msglen = makeUBXCFG(0x06, 0x24, sizeof(setNav5), setNav5);
   sendUBX(GNSSbuf, msglen);
   gnss_set_sucess = getUBX_ACK(0x06, 0x24);
+
   if (!gnss_set_sucess) {
-    //GNSS_DEBUG_PRINTLN(F("WARNING: Unable to set airborne <2g navigation mode."));
-    Serial.println(F("WARNING: Unable to set airborne <2g navigation mode."));
-  }
-
-  GNSS_DEBUG_PRINTLN(F("Switching on NMEA GGA: "));
-
-  msglen = makeUBXCFG(0x06, 0x01, sizeof(enaGGA), enaGGA);
-  sendUBX(GNSSbuf, msglen);
-  gnss_set_sucess = getUBX_ACK(0x06, 0x01);
-  if (!gnss_set_sucess) {
-    //GNSS_DEBUG_PRINTLN(F("WARNING: Unable to enable NMEA GGA."));
-    Serial.println(F("WARNING: Unable to enable NMEA GGA."));
-  }
-
-  GNSS_DEBUG_PRINTLN(F("Switching on NMEA RMC: "));
-
-  msglen = makeUBXCFG(0x06, 0x01, sizeof(enaRMC), enaRMC);
-  sendUBX(GNSSbuf, msglen);
-  gnss_set_sucess = getUBX_ACK(0x06, 0x01);
-  if (!gnss_set_sucess) {
-    //GNSS_DEBUG_PRINTLN(F("WARNING: Unable to enable NMEA RMC."));
-    Serial.println(F("WARNING: Unable to enable NMEA RMC."));
+    GNSS_DEBUG_PRINTLN(F("WARNING: Unable to set airborne <2g navigation mode."));
   }
 
   GNSS_DEBUG_PRINTLN(F("Switching off NMEA GLL: "));
 
-  msglen = makeUBXCFG(0x06, 0x01, sizeof(disGLL), disGLL);
+  msglen = makeUBXCFG(0x06, 0x01, sizeof(setGLL), setGLL);
   sendUBX(GNSSbuf, msglen);
   gnss_set_sucess = getUBX_ACK(0x06, 0x01);
+
   if (!gnss_set_sucess) {
-    //GNSS_DEBUG_PRINTLN(F("WARNING: Unable to disable NMEA GLL."));
-    Serial.println(F("WARNING: Unable to disable NMEA GLL."));
+    GNSS_DEBUG_PRINTLN(F("WARNING: Unable to turn off NMEA GLL."));
   }
 
-  uint8_t nmea_g = (settings->nmea_g | settings->nmea2_g);
+  GNSS_DEBUG_PRINTLN(F("Switching off NMEA GSV: "));
 
-  bool enable = (nmea_g & NMEA_G_GSA);
-  //GNSS_DEBUG_PRINTLN(F("Setting NMEA GSA: "));
-  msglen = makeUBXCFG(0x06, 0x01, sizeof(enaGSA), (enable ? enaGSA : disGSA));
+  msglen = makeUBXCFG(0x06, 0x01, sizeof(setGSV), setGSV);
   sendUBX(GNSSbuf, msglen);
   gnss_set_sucess = getUBX_ACK(0x06, 0x01);
-  if (!gnss_set_sucess) {
-    //GNSS_DEBUG_PRINTLN(F("WARNING: Unable to set NMEA GSA."));
-    Serial.println(F("WARNING: Unable to set NMEA GSA."));
-  } else {
-    Serial.print(F("Set GNSS NMEA GSA to "));
-    Serial.println(enable);
-  }
 
-  enable = (nmea_g & NMEA_G_GST);
-  //GNSS_DEBUG_PRINTLN(F("Setting NMEA GST: "));
-  msglen = makeUBXCFG(0x06, 0x01, sizeof(enaGST), (enable ? enaGST : disGST));
-  sendUBX(GNSSbuf, msglen);
-  gnss_set_sucess = getUBX_ACK(0x06, 0x01);
   if (!gnss_set_sucess) {
-    //GNSS_DEBUG_PRINTLN(F("WARNING: Unable to set NMEA GST."));
-    Serial.println(F("WARNING: Unable to set NMEA GST."));
-  } else {
-    Serial.print(F("Set GNSS NMEA GST to "));
-    Serial.println(enable);
-  }
-
-  enable = (nmea_g & NMEA_G_GSV);
-  //GNSS_DEBUG_PRINTLN(F("Setting NMEA GSV: "));
-  msglen = makeUBXCFG(0x06, 0x01, sizeof(enaGSV), (enable ? enaGSV : disGSV));
-  sendUBX(GNSSbuf, msglen);
-  gnss_set_sucess = getUBX_ACK(0x06, 0x01);
-  if (!gnss_set_sucess) {
-    //GNSS_DEBUG_PRINTLN(F("WARNING: Unable to set NMEA GSV."));
-    Serial.println(F("WARNING: Unable to set NMEA GSV."));
-  } else {
-    Serial.print(F("Set GNSS NMEA GSV to "));
-    Serial.println(enable);
+    GNSS_DEBUG_PRINTLN(F("WARNING: Unable to turn off NMEA GSV."));
   }
 
   GNSS_DEBUG_PRINTLN(F("Switching off NMEA VTG: "));
 
-  msglen = makeUBXCFG(0x06, 0x01, sizeof(disVTG), disVTG);
+  msglen = makeUBXCFG(0x06, 0x01, sizeof(setVTG), setVTG);
   sendUBX(GNSSbuf, msglen);
   gnss_set_sucess = getUBX_ACK(0x06, 0x01);
 
   if (!gnss_set_sucess) {
-    //GNSS_DEBUG_PRINTLN(F("WARNING: Unable to disable NMEA VTG."));
-    Serial.println(F("WARNING: Unable to disable NMEA VTG."));
+    GNSS_DEBUG_PRINTLN(F("WARNING: Unable to turn off NMEA VTG."));
   }
+
+#if defined(NMEA_TCP_SERVICE)
+  if (settings->nmea_out != NMEA_TCP       && // SD
+      settings->nmea_out != NMEA_BLUETOOTH && // SD
+      hw_info.gnss       == GNSS_MODULE_U10)
+#endif /* NMEA_TCP_SERVICE */
+  {
+    GNSS_DEBUG_PRINTLN(F("Switching off NMEA GSA: "));
+
+    msglen = makeUBXCFG(0x06, 0x01, sizeof(setGSA), setGSA);
+    sendUBX(GNSSbuf, msglen);
+    gnss_set_sucess = getUBX_ACK(0x06, 0x01);
+
+    if (!gnss_set_sucess) {
+      GNSS_DEBUG_PRINTLN(F("WARNING: Unable to turn off NMEA GSA."));
+    }
+  }
+
+#if defined(USE_U10_EXT)
+  /* Disable BeiDou B1I. Enable BeiDou B1C and GLONASS L1OF */
+  if (_ulox_version_cache == GNSS_MODULE_U10) {
+    for (int i = 0; i < sizeof(CFG_SIGNAL); i++) {
+      Serial_GNSS_Out.write(pgm_read_byte(&CFG_SIGNAL[i]));
+    }
+
+    delay(600);
+  }
+#endif /* USE_U10_EXT */
 }
 
 /* ------ BEGIN -----------  https://github.com/Black-Thunder/FPV-Tracker */
@@ -711,97 +533,75 @@ static int ubloxProcessData(unsigned char data) {
 
 /* ------ END -----------  https://github.com/Black-Thunder/FPV-Tracker */
 
-static bool ublox_query(uint8_t requestedClass, uint8_t requestedID, uint16_t timelimit)
-{
+static byte ublox_version() {
+  byte rval = GNSS_MODULE_NMEA;
   unsigned long startTime = millis();
 
-Serial.println("ublox_query()...");
-
-  uint8_t msglen = makeUBXCFG(requestedClass, requestedID, 0, NULL);
-  while (Serial_GNSS_In.available() > 0) { Serial_GNSS_In.read(); }
+  uint8_t msglen = makeUBXCFG(0x0A, 0x04, 0, NULL); // MON-VER
   sendUBX(GNSSbuf, msglen);
-  yield();
 
-  int count = 1;
-
-  // Get the message back from the GPS
+  // Get the message back from the GNSS
   GNSS_DEBUG_PRINT(F(" * Reading response: "));
 
-  uint32_t waittime = (millis() - startTime);
-
-  while (waittime < (uint32_t) timelimit ) {
-
-    if ((waittime > 1000 && count==1) || (waittime > 2000 && count==2)) {
-Serial.println("... re-sending UBX command");
-      uint8_t msglen = makeUBXCFG(requestedClass, requestedID, 0, NULL); // MON-VER
-      while (Serial_GNSS_In.available() > 0) { Serial_GNSS_In.read(); }
-      sendUBX(GNSSbuf, msglen);
-      ++count;
-      yield();
-    }
-
-    if (waittime > timelimit-100) {
-      Serial.println("... time out");
-      break;
-    }
+  while ((millis() - startTime) < 2000 ) {
 
     if (Serial_GNSS_In.available()) {
-
       unsigned char c = Serial_GNSS_In.read();
+      int ret = 0;
+
       GNSS_DEBUG_PRINT(c, HEX);
+      ret = ubloxProcessData(c);
 
-      if (ubloxProcessData(c)) {
-        if (ubloxClass == requestedClass && ubloxId == requestedID) {
-            GNSS_cnt = 0;
-            return true;
-        }
-      }
-    }
+      // Upon a successfully parsed sentence, do the version detection
+      if (ret) {
 
-    waittime = (millis() - startTime);
-    yield();
-  }
-
-  GNSS_cnt = 0;
-  return false;
-}
-
-static byte ublox_version()
-{
-    byte rval = GNSS_MODULE_NMEA;
-    if (ublox_query(0x0A, 0x04, 3000) == false) // MON-VER
-        return rval;
+        if (ubloxClass == 0x0A) { // MON
+          if (ubloxId == 0x04) {  // VER
 
             // UBX-MON-VER data description
             // uBlox 6  - page 166 : https://www.u-blox.com/sites/default/files/products/documents/u-blox6_ReceiverDescrProtSpec_%28GPS.G6-SW-10018%29_Public.pdf
             // uBlox 7  - page 153 : https://www.u-blox.com/sites/default/files/products/documents/u-blox7-V14_ReceiverDescriptionProtocolSpec_%28GPS.G7-SW-12001%29_Public.pdf
             // uBlox M8 - page 300 : https://www.u-blox.com/sites/default/files/products/documents/u-blox8-M8_ReceiverDescrProtSpec_%28UBX-13003221%29_Public.pdf
 
-    Serial.print(F("INFO: UBLOX GNSS module HW version: "));
-    Serial.println((char *) &GNSSbuf[30]);
+#if !defined(EXCLUDE_LOG_GNSS_VERSION)
+            Serial.print(F("INFO: GNSS module HW version: "));
+            Serial.println((char *) &GNSSbuf[30]);
 
-    Serial.print(F("INFO: UBLOX GNSS module FW version: "));
-    Serial.println((char *) &GNSSbuf[0]);
+            Serial.print(F("INFO: GNSS module FW version: "));
+            Serial.println((char *) &GNSSbuf[0]);
 
 #ifdef DO_GNSS_DEBUG
-    for(unsigned i = 30 + 10; i < GNSS_cnt; i+=30) {
-      Serial.print(F("INFO: GNSS module extension: "));
-      Serial.println((char *) &GNSSbuf[i]);
-    }
+            for(unsigned i = 30 + 10; i < GNSS_cnt; i+=30) {
+              Serial.print(F("INFO: GNSS module extension: "));
+              Serial.println((char *) &GNSSbuf[i]);
+            }
 #endif
+#endif /* EXCLUDE_LOG_GNSS_VERSION */
 
-    if (GNSSbuf[33] == '4')
-      rval = GNSS_MODULE_U6;
-    else if (GNSSbuf[33] == '7')
-      rval = GNSS_MODULE_U7;
-    else if (GNSSbuf[33] == '8')
-      rval = GNSS_MODULE_U8;
-    else if (GNSSbuf[32] == '1' && GNSSbuf[33] == '9')
-      rval = GNSS_MODULE_U9;
-    else if (GNSSbuf[33] == 'A')
-      rval = GNSS_MODULE_U10;
+            if (GNSSbuf[33] == '4')
+              rval = GNSS_MODULE_U6;
+            else if (GNSSbuf[33] == '7')
+              rval = GNSS_MODULE_U7;
+            else if (GNSSbuf[33] == '8')
+              rval = GNSS_MODULE_U8;
+            else if (GNSSbuf[32] == '1' && GNSSbuf[33] == '9')
+              rval = GNSS_MODULE_U9;
+            else if (GNSSbuf[33] == 'A')
+              rval = GNSS_MODULE_U10;
+            else if (GNSSbuf[33] == 'B')
+              rval = GNSS_MODULE_U11;
 
-    return rval;
+#if defined(USE_U10_EXT)
+            _ulox_version_cache = rval;
+#endif /* USE_U10_EXT */
+            break;
+          }
+        }
+      }
+    }
+  }
+
+  return rval;
 }
 
 static gnss_id_t ublox_probe()
@@ -810,7 +610,8 @@ static gnss_id_t ublox_probe()
    * ESP8266 NodeMCU and ESP32 DevKit (with NodeMCU adapter)
    * have no any spare GPIO pin to provide GNSS Tx feedback
    */
-  return(hw_info.model == SOFTRF_MODEL_STANDALONE && hw_info.revision == 0 ?
+  return(hw_info.model == SOFTRF_MODEL_STANDALONE &&
+         hw_info.revision == STD_EDN_REV_DEFAULT ?
          GNSS_MODULE_NMEA : (gnss_id_t) ublox_version());
 }
 
@@ -818,7 +619,7 @@ static bool ublox_setup()
 {
 #if 1
   // Set the navigation mode (Airborne, 1G)
-  // Turning off some GPS NMEA sentences on the uBlox modules
+  // Turning off some GNSS NMEA sentences on the uBlox modules
   setup_UBX();
 #else
   //Serial_GNSS_Out.write("$PUBX,41,1,0007,0003,9600,0*10\r\n");
@@ -827,12 +628,13 @@ static bool ublox_setup()
   GNSS_FLUSH();
   SoC->swSer_begin(38400);
 
-  // Turning off some GPS NMEA strings on the uBlox modules
+  // Turning off some GNSS NMEA strings on the uBlox modules
   Serial_GNSS_Out.write("$PUBX,40,GLL,0,0,0,0*5C\r\n"); delay(250);
   Serial_GNSS_Out.write("$PUBX,40,GSV,0,0,0,0*59\r\n"); delay(250);
   Serial_GNSS_Out.write("$PUBX,40,VTG,0,0,0,0*5E\r\n"); delay(250);
-  if (! ((settings->nmea_g | settings->nmea2_g) & NMEA_G_GSA))
-    Serial_GNSS_Out.write("$PUBX,40,GSA,0,0,0,0*4E\r\n"); delay(250);
+#if !defined(NMEA_TCP_SERVICE)
+  Serial_GNSS_Out.write("$PUBX,40,GSA,0,0,0,0*4E\r\n"); delay(250);
+#endif
 #endif
 
   return true;
@@ -891,183 +693,23 @@ const gnss_chip_ops_t ublox_ops = {
   138 /* GGA */, 67 /* RMC */
 };
 
-
-#if 0
-// adapted code from github.com/Xinyuan-LilyGO/LilyGo-LoRa-Series/tree/master/examples/GPS/UBlox_Recovery
-int getAck(uint8_t requestedClass, uint8_t requestedID)
+static void ublox_factory_reset()
 {
-    uint16_t    ubxFrameCounter = 0;
-    bool        ubxFrame = 0;
-    uint32_t    startTime = millis();
-    uint16_t    needRead;
-
-    while (millis() - startTime < 800) {
-        while (Serial_GNSS_In.available()) {
-            int c = Serial_GNSS_In.read();
-            switch (ubxFrameCounter) {
-            case 0:
-                if (c == 0xB5) {
-                    ubxFrameCounter++;
-                }
-                break;
-            case 1:
-                if (c == 0x62) {
-                    ubxFrameCounter++;
-                } else {
-                    ubxFrameCounter = 0;
-                }
-                break;
-            case 2:
-                if (c == requestedClass) {
-                    ubxFrameCounter++;
-                } else {
-                    ubxFrameCounter = 0;
-                }
-                break;
-            case 3:
-                if (c == requestedID) {
-                    ubxFrameCounter++;
-                } else {
-                    ubxFrameCounter = 0;
-                }
-                break;
-            case 4:
-                needRead = c;
-                ubxFrameCounter++;
-                break;
-            case 5:
-                needRead |=  (c << 8);
-                ubxFrameCounter++;
-                break;
-            case 6:
-                if (needRead >= sizeof(GNSSbuf)) {
-                    ubxFrameCounter = 0;
-                    break;
-                }
-                if (Serial_GNSS_In.readBytes(GNSSbuf, needRead) != needRead) {
-                    ubxFrameCounter = 0;
-                } else {
-                    return needRead;
-                }
-                break;
-
-            default:
-                break;
-            }
-        }
-        yield();
-    }
-    return 0;
-}
-#endif
-
-static bool ublox_factory_reset(bool coldstart)
-{
-  // reset GPS to factory settings
-  //for (int i = 0; i < sizeof(factoryUBX); i++) {
-  //  Serial_GNSS_Out.write(pgm_read_byte(&factoryUBX[i]));
-  //}
-
-  // adapted code from:
-  //   github.com/Xinyuan-LilyGO/LilyGo-LoRa-Series/tree/master/examples/GPS/UBlox_Recovery
-  //Serial_GNSS_In.write(cfg_clear2, sizeof(cfg_clear2));   // clear flash config
-  int msglen = makeUBXCFG(0x06, 0x09, sizeof(cfg_clear2), cfg_clear2);
-  sendUBX(GNSSbuf, msglen);
-  //if (getAck(0x05, 0x01)) {
-  if (getUBX_ACK(0x06, 0x09)) {
-      Serial.println("cleared flash config");
-  } else return false;
-//  Serial_GNSS_In.write(cfg_clear4, sizeof(cfg_clear4));   // clear EEPROM config
-  msglen = makeUBXCFG(0x06, 0x09, sizeof(cfg_clear4), cfg_clear4);
-  sendUBX(GNSSbuf, msglen);
-  if (getUBX_ACK(0x06, 0x09)) {
-      Serial.println("cleared EEPROM config");
-  } else return false;
-//  Serial_GNSS_In.write(cfg_clear1, sizeof(cfg_clear1));   // clear BBR config
-  msglen = makeUBXCFG(0x06, 0x09, sizeof(cfg_clear1), cfg_clear1);
-  sendUBX(GNSSbuf, msglen);
-  if (getUBX_ACK(0x06, 0x09)) {
-      Serial.println("cleared BBR config");
-  } else return false;
-
-/*
- * Do NOT "load" the new (factory default) settings since the baud rate will change and thus there
- * would be no ACK received.  Instead, just do the restart, that will load the new settings.
- *
-//  Serial_GNSS_In.write(cfg_load3, sizeof(cfg_load3));    // load config from all 3 devices (but not SPI)
-  msglen = makeUBXCFG(0x06, 0x09, sizeof(cfg_load3), cfg_load3);
-  sendUBX(GNSSbuf, msglen);
-  if (getUBX_ACK(0x06, 0x09)) {
-      Serial.println("UBX config reloaded");
-  } else return false;
-  delay(600);
-*/
-
-  delay(100);
-
-  if (coldstart) {
-    // Cold Start (Forced Watchdog)
-    Serial.println("Cold-starting GNSS module...");
-  //for (int i = 0; i < sizeof(CFG_RST_COLD); i++) {
-  //  Serial_GNSS_Out.write(pgm_read_byte(&CFG_RST_COLD[i]));
-  //}
-//  Serial_GNSS_In.write(CFG_RST_COLD, sizeof(CFG_RST_COLD));
-    msglen = makeUBXCFG(0x06, 0x04, sizeof(CFG_RST_COLD), CFG_RST_COLD);
-    sendUBX(GNSSbuf, msglen);
-  } else {  // warm start
-    msglen = makeUBXCFG(0x06, 0x04, sizeof(CFG_RST_WARM), CFG_RST_WARM);
-    sendUBX(GNSSbuf, msglen);
+  // reset GNSS to factory settings
+  for (int i = 0; i < sizeof(factoryUBX); i++) {
+    Serial_GNSS_Out.write(pgm_read_byte(&factoryUBX[i]));
   }
-  delay(2000);
 
-  return true;
+  delay(600);
+
+  // Cold Start (Forced Watchdog)
+  for (int i = 0; i < sizeof(CFG_RST_COLD); i++) {
+    Serial_GNSS_Out.write(pgm_read_byte(&CFG_RST_COLD[i]));
+  }
+
+  delay(1000);
 }
 #endif /* EXCLUDE_GNSS_UBLOX */
-
-static void reset_gnss()
-{
-    if (hw_info.model == SOFTRF_MODEL_PRIME_MK2 ||
-        hw_info.model == SOFTRF_MODEL_PRIME_MK3) {
-#if !defined(EXCLUDE_GNSS_UBLOX)
-      if (hw_info.gnss == GNSS_MODULE_U6 ||
-          hw_info.gnss == GNSS_MODULE_U7 ||
-          hw_info.gnss == GNSS_MODULE_U8) {
-
-            Serial.println("Ublox factory reset...");
-            if (ublox_factory_reset(true))
-                Serial.println("... done");
-            else
-                Serial.println("... failed");
-
-      }
-#endif
-#if !defined(EXCLUDE_GNSS_AT65)
-      if (hw_info.gnss == GNSS_MODULE_AT65) {
-          if (Serial_GNSS_Out.availableForWrite() < 16)
-              delay(600);
-          if (Serial_GNSS_Out.availableForWrite() < 16) {
-              Serial.println("Serial_GNSS_Out.write() blocked?");
-              return;
-          }
-          Serial.println("AT65 factory defaults...");
-          Serial_GNSS_Out.write("$PCAS10,3*1F\r\n");   // factory defaults
-          delay(600);
-          if (Serial_GNSS_Out.availableForWrite() < 16)
-              delay(600);
-          if (Serial_GNSS_Out.availableForWrite() < 16) {
-              Serial.println("Serial_GNSS_Out.write() blocked?");
-              return;
-          }
-          Serial_GNSS_Out.write("\0");
-          delay(300);
-          Serial.println("AT65 cold start...");
-          Serial_GNSS_Out.write("$PCAS10,2*1E\r\n");   // cold start
-          delay(600);
-          Serial.println("... done");
-      }
-#endif
-    }
-}
 
 #if !defined(EXCLUDE_GNSS_SONY)
 static gnss_id_t sony_probe()
@@ -1115,7 +757,7 @@ static bool sony_setup()
   GNSSbuf[i] = 0;
 
   if (strlen((char *) &GNSSbuf[0])) {
-    Serial.print(F("INFO: Sony GNSS module FW version: "));
+    Serial.print(F("INFO: GNSS module FW version: "));
     Serial.println((char *) &GNSSbuf[0]);
   }
 
@@ -1124,16 +766,15 @@ static bool sony_setup()
 
   /* GGA + GSA + RMC */
   Serial_GNSS_Out.write("@BSSL 0x25\r\n"); delay(250);
-  // >>> should find out how to enable/disable GSA
   /* GPS + GLONASS. This command must be issued at Idle state */
   Serial_GNSS_Out.write("@GNS 3\r\n");     delay(250);
   /*  Positioning algorithm. This command must be issued at Idle state */
   Serial_GNSS_Out.write("@GUSE 0\r\n");    delay(250);
 
- if (get_pps_pin() != SOC_UNUSED_PIN) {
-   /* Enable 1PPS output */
-   Serial_GNSS_Out.write("@GPPS 1\r\n");    delay(250);
- }
+#if SOC_GPIO_PIN_GNSS_PPS != SOC_UNUSED_PIN
+  /* Enable 1PPS output */
+  Serial_GNSS_Out.write("@GPPS 1\r\n");    delay(250);
+#endif
 
 #if defined(USE_GNSS_PSM)
   if (settings->power_save & POWER_SAVE_GNSS) {
@@ -1233,7 +874,7 @@ static bool mtk_setup()
         GNSSbuf[i] = 0;
       }
     }
-    Serial.print(F("INFO: MTK GNSS module FW version: "));
+    Serial.print(F("INFO: GNSS module FW version: "));
     Serial.println((char *) &GNSSbuf[9]);
   }
 
@@ -1242,7 +883,6 @@ static bool mtk_setup()
 
   /* RMC + GGA + GSA */
   Serial_GNSS_Out.write("$PMTK314,0,1,0,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0*29\r\n");
-  // >>> should find out how to enable/disable GSA
   GNSS_FLUSH(); delay(250);
 
   /* Aviation mode */
@@ -1305,12 +945,15 @@ static bool goke_setup()
   goke_sendcmd("$PGKC239,1*3A\r\n");
 #endif
 
-  if ((settings->nmea_g | settings->nmea2_g) & NMEA_G_GSA)  /* RMC + GGA + GSA */
-    goke_sendcmd("$PGKC242,0,1,0,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0*36\r\n");
-  else   /* RMC + GGA */
-    goke_sendcmd("$PGKC242,0,1,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0*37\r\n");
+#if defined(NMEA_TCP_SERVICE)
+  /* RMC + GGA + GSA */
+  goke_sendcmd("$PGKC242,0,1,0,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0*36\r\n");
+#else
+  /* RMC + GGA */
+  goke_sendcmd("$PGKC242,0,1,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0*37\r\n");
+#endif
 
-  if (get_pps_pin() != SOC_UNUSED_PIN) {
+  if (SOC_GPIO_PIN_GNSS_PPS != SOC_UNUSED_PIN) {
     /* Enable 3D fix 1PPS output */
     goke_sendcmd("$PGKC161,2,200,1000*04\r\n");
   }
@@ -1382,33 +1025,41 @@ static bool at65_setup()
         GNSSbuf[i] = 0;
       }
     }
-    Serial.print(F("INFO: AT65 GNSS module FW version: "));
+    Serial.print(F("INFO: GNSS module FW version: "));
     Serial.println((char *) &GNSSbuf[19]);
   }
 
   delay(250);
 #endif
 
-  /* Assume that we deal with fake NEO module (AT6558 based) */
-  if (hw_info.model == SOFTRF_MODEL_BADGE
-  ||  hw_info.model == SOFTRF_MODEL_HANDHELD)
-      Serial_GNSS_Out.write("$PCAS04,7*1E\r\n"); /* GPS + GLONASS + BEIDOU */
-  else
-      Serial_GNSS_Out.write("$PCAS04,5*1C\r\n"); /* GPS + GLONASS */     
-    //Serial_GNSS_Out.write("$PCAS04,7*1E\r\n"); /* GPS + GLONASS + BEIDOU */
+  if (SoC->id == SOC_NRF52 || SoC->id == SOC_ESP32S3 || SoC->id == SOC_PSOC4) {
+    /* Badge, Prime 3 and Ham with Quectel L76K or Mini with Luat Air530Z */
+    Serial_GNSS_Out.write("$PCAS04,7*1E\r\n"); /* GPS + GLONASS + Beidou */
+  } else {
+    /* other AT6558 variants: 'fake' NEO, ... */
+    Serial_GNSS_Out.write("$PCAS04,5*1C\r\n"); /* GPS + GLONASS */
+  }
   delay(250);
-  Serial_GNSS_Out.write("$PCAS02,1000*2E\r\n");  /* set positioning frequency to 1Hz */
-  if ((settings->nmea_g | settings->nmea2_g) & NMEA_G_GSA) {
+
+#if defined(NMEA_TCP_SERVICE)
+  if (settings->nmea_out == NMEA_TCP ||       // SD
+      settings->nmea_out == NMEA_BLUETOOTH) { // SD
     /* GGA,RMC and GSA */
     Serial_GNSS_Out.write("$PCAS03,1,0,1,0,1,0,0,0,0,0,,,0,0*03\r\n");
-    delay(250);
-  } else {
+  }
+  else
+#endif /* NMEA_TCP_SERVICE */
+  {
     /* GGA and RMC */
     Serial_GNSS_Out.write("$PCAS03,1,0,0,0,1,0,0,0,0,0,,,0,0*02\r\n");
-    delay(250);
   }
-  Serial_GNSS_Out.write("$PCAS11,6*1B\r\n"); /* Aviation < 2g */
   delay(250);
+
+  Serial_GNSS_Out.write("$PCAS11,6*1B\r\n"); /* Aviation < 2g */ delay(250);
+
+  if (hw_info.model == SOFTRF_MODEL_CONCORDE) {
+    Serial_GNSS_Out.write("$PCAS02,1000*2E\r\n"); /* 1 Hz */     delay(250);
+  }
 
   return true;
 }
@@ -1420,7 +1071,7 @@ static void at65_loop()
 
 static void at65_fini()
 {
-
+  Serial_GNSS_Out.write("$PCAS12,0*1E\r\n"); /* standby */       delay(250);
 }
 
 const gnss_chip_ops_t at65_ops = {
@@ -1432,27 +1083,122 @@ const gnss_chip_ops_t at65_ops = {
 };
 #endif /* EXCLUDE_GNSS_AT65 */
 
+#if !defined(EXCLUDE_GNSS_UC65)
+static gnss_id_t uc65_probe()
+{
+  /* Firmware version request */
+  return nmea_handshake("$PDTINFO\r\n", "$PDTINFO,", false) ?
+                        GNSS_MODULE_UC65 : GNSS_MODULE_NMEA;
+}
+
+static bool uc65_setup()
+{
+#if !defined(EXCLUDE_LOG_GNSS_VERSION)
+  while (Serial_GNSS_In.available() > 0) { Serial_GNSS_In.read(); }
+
+  Serial_GNSS_Out.write("$PDTINFO\r\n");
+
+  int i=0;
+  char c;
+  unsigned long start_time = millis();
+
+  /* take response into buffer */
+  while ((millis() - start_time) < 2000) {
+
+    c = Serial_GNSS_In.read();
+
+    if (isPrintable(c) || c == '\r' || c == '\n') {
+      if (i >= sizeof(GNSSbuf) - 1) break;
+      GNSSbuf[i++] = c;
+    } else {
+      /* ignore */
+      continue;
+    }
+
+    if (c == '\n') break;
+  }
+
+  GNSSbuf[i] = 0;
+
+  size_t len = strlen((char *) &GNSSbuf[0]);
+
+  if (len > 9) {
+    for (int i=9; i < len; i++) {
+      if (GNSSbuf[i] == '*') {
+        GNSSbuf[i] = 0;
+      }
+    }
+    Serial.print(F("INFO: GNSS ident - "));
+    Serial.println((char *) &GNSSbuf[9]);
+  }
+
+  delay(250);
+#endif
+
+  /*
+   * Factory default:
+   * $CFGSYS,H35155 = GPS + BDS + GLO + GAL + QZSS + SBAS
+   * $CFGTP,1000000,500000,1,0,0,0 = PPS is enabled, 500 ms pulse, 1 s interval
+   *
+   * HTIT v1.0
+   * firmware "FB2S UM600,G1B1L1E1,V2.0,R6.0.0.0Build1280,N/A,N/A"
+   * $CFGGEOID,1*1F
+   * $CFGDYN,h00,0,0*55
+   *
+   * HTIT v1.1
+   * firmware "UC6580I,G1B1L1E1,V00,R6.0.0.0Build2810,2400615000268,20230316125509004"
+   * $CFGGEOID,0*1E
+   * $CFGDYN,h00,0,0*55
+   */
+
+#if 0
+  Serial_GNSS_Out.write("$CFGSYS,h1111\r\n"); /* GPS L1 + BDS B1I + GLO L1 + GAL E1 */
+  /* The receiver resets automatically after receiving the $CFGSYS command */
+  delay(500);
+#endif
+#if 0
+  Serial_GNSS_Out.write("$CFGSYS,h4004\r\n"); /* GPS L5 + GAL E5a */
+  /* The receiver resets automatically after receiving the $CFGSYS command */
+  delay(500);
+#endif
+
+  Serial_GNSS_Out.write("$CFGMSG,0,2,0\r\n"); delay(250); /* GSA off */
+  Serial_GNSS_Out.write("$CFGMSG,0,3,0\r\n"); delay(250); /* GSV off */
+  Serial_GNSS_Out.write("$CFGMSG,6,0,0\r\n"); delay(250); /* TXT off */
+
+  Serial_GNSS_Out.write("$CFGGEOID,1\r\n");   delay(250); /* enforce geoid height */
+
+  return true;
+}
+
+static void uc65_loop()
+{
+
+}
+
+static void uc65_fini()
+{
+
+}
+
+const gnss_chip_ops_t uc65_ops = {
+  uc65_probe,
+  uc65_setup,
+  uc65_loop,
+  uc65_fini,
+  35 /* GGA */, 29 /* RMC */
+};
+#endif /* EXCLUDE_GNSS_UC65 */
+
 #if !defined(EXCLUDE_GNSS_AG33)
 static gnss_id_t ag33_probe()
 {
-  // try and ensure the GPS is awake:
-  delay(250);
-  Serial_GNSS_Out.write("\r\n$PAIR002*38\r\n"); /* Powers on the GNSS system */
-  delay(250);
-
   /* Firmware version request */
-  if (nmea_handshake("$PAIR021*39\r\n", "$PAIR001,021", false))
-      return GNSS_MODULE_AG33;
-
-  // if failed, try one more time:
-  delay (250);
-  Serial_GNSS_Out.write("\r\n$PAIR002*38\r\n");
-  delay(250);
   return nmea_handshake("$PAIR021*39\r\n", "$PAIR001,021", false) ?
                         GNSS_MODULE_AG33 : GNSS_MODULE_NMEA;
 }
 
-extern const gnss_chip_ops_t ag33_ops;
+extern gnss_chip_ops_t ag33_ops;
 
 static bool ag33_setup()
 {
@@ -1536,16 +1282,19 @@ static bool ag33_setup()
   Serial_GNSS_Out.write("$PAIR062,4,1*3B\r\n");   /* RMC 1s */  delay(250);
 
   Serial_GNSS_Out.write("$PAIR062,1,0*3F\r\n");   /* GLL OFF */ delay(250);
-  if ((settings->nmea_g | settings->nmea2_g) & NMEA_G_GSA)
-      { Serial_GNSS_Out.write("$PAIR062,2,1*3D\r\n"); /* GSA 1s */  delay(250); }
-  else
-      { Serial_GNSS_Out.write("$PAIR062,2,0*3C\r\n"); /* GSA OFF */  delay(250); }
-  if ((settings->nmea_g | settings->nmea2_g) & NMEA_G_GSV)
-      { Serial_GNSS_Out.write("$PAIR062,3,4*3D\r\n");   /* GSV 4s */ delay(250); }
-  else
-      { Serial_GNSS_Out.write("$PAIR062,3,0*3D\r\n");   /* GSV OFF */ delay(250); }
+  Serial_GNSS_Out.write("$PAIR062,3,0*3D\r\n");   /* GSV OFF */ delay(250);
   Serial_GNSS_Out.write("$PAIR062,5,0*3B\r\n");   /* VTG OFF */ delay(250);
   Serial_GNSS_Out.write("$PAIR062,6,0*38\r\n");   /* ZDA OFF */ delay(250);
+#if defined(NMEA_TCP_SERVICE)
+  if (settings->nmea_out == NMEA_TCP ||       // SD
+      settings->nmea_out == NMEA_BLUETOOTH) { // SD
+    Serial_GNSS_Out.write("$PAIR062,2,1*3D\r\n"); /* GSA 1s */
+  }
+  else
+#endif /* NMEA_TCP_SERVICE */
+  {
+    Serial_GNSS_Out.write("$PAIR062,2,0*3C\r\n"); /* GSA OFF */
+  }
   delay(250);
 
   /*
@@ -1564,7 +1313,6 @@ static bool ag33_setup()
    */
   Serial_GNSS_Out.write("$PAIR080,0*2E\r\n"); /* Normal Mode */ delay(250);
 
-  // https://github.com/lyusupov/SoftRF/commit/7b4ad4d61907eefd49c72efa2e9590b04c83e721
   Serial_GNSS_Out.write("$PAIR154,0*26\r\n");     /* RLM OFF */ delay(250);
 
 #if 0
@@ -1591,7 +1339,7 @@ static void ag33_fini()
   delay(250);
 }
 
-const gnss_chip_ops_t ag33_ops = {
+/* const */ gnss_chip_ops_t ag33_ops = {
   ag33_probe,
   ag33_setup,
   ag33_loop,
@@ -1601,226 +1349,63 @@ const gnss_chip_ops_t ag33_ops = {
 #endif /* EXCLUDE_GNSS_AG33 */
 
 static bool GNSS_fix_cache = false;
-static bool badGGA = true;
-
-int8_t leap_seconds_correction = 0;
-
-// 0 means known invalid (no longer happens)
-// 1 means known valid
-// 2 means using assumed leap_seconds_correction
-// 3 means not known whether valid
-static uint8_t leap_valid = 3;
-    // could start = 0 but risk 13 minutes of no-transmit if no response
-    // - with leap_seconds_correction no bad transmissions happen
-
-uint8_t leap_seconds_valid()
-{
-    if (leap_valid == 1)
-        return 1;
-
-    // this is only called if GNSS_fix_cache == true
-    switch (hw_info.gnss) {
-#if !defined(EXCLUDE_GNSS_UBLOX)
-        case GNSS_MODULE_U6:
-        case GNSS_MODULE_U7:
-        case GNSS_MODULE_U8:
-        case GNSS_MODULE_U9:
-        case GNSS_MODULE_U10:
-            static uint32_t next_check = 0;
-            static uint8_t checks_count = 0;
-            static uint8_t max_checks = 18;   // 13 minutes
-            if (checks_count<max_checks && (checks_count==0 || millis()>next_check)) {
-                if (ublox_query(0x01, 0x20, 2000) == true) {    // NAV-TIMEGPS
-                    int8_t leap_seconds_from_gnss = GNSSbuf[10];
-                    Serial.print("UBX leap seconds = ");
-                    Serial.println(leap_seconds_from_gnss);
-                    if ((GNSSbuf[11] & 0x04) == 0) {
-                        Serial.println(F("UBX says leap seconds unknown, is using default"));
-                        // U6 defaults to 15, 2025 correct value is 18:
-                        leap_seconds_correction = settings->leapsecs - leap_seconds_from_gnss;
-                        Serial.print(F("SoftRF using leap_seconds_correction = "));
-                        Serial.println(leap_seconds_correction);
-                        //leap_valid = 0;    // invalid
-                        leap_valid = 2;    // using leap_seconds_correction
-                    } else {
-                        leap_valid = 1;    // known valid, no need to ask again
-                        Serial.println("UBX says leap seconds known valid");
-                        leap_seconds_correction = 0;    // no correction needed
-                        if (settings->leapsecs != leap_seconds_from_gnss) {
-                            settings->leapsecs = leap_seconds_from_gnss;
-                            save_settings_to_file(true);
-                            reboot();
-                            // this will only happen once in a few years!
-                        }
-                    }
-                } else {
-                    // (query failed) - no change in leap_valid
-                    Serial.println("No response to UBX leap seconds query");
-                }
-                next_check = millis() + 43000;
-                ++checks_count;
-                if (checks_count >= 18) {
-                    leap_valid = 3;     // in case it never works
-                    max_checks = 36;    // keep trying for up to 13 more minutes
-                }
-            }
-            break;
-#endif
-        case GNSS_MODULE_AT65:
-        default:
-            return 3;    // on other models not known whether valid
-            break;
-    }
-    return (leap_valid);
-}
 
 bool isValidGNSSFix()
 {
   return GNSS_fix_cache;
 }
 
-// variables for $PFSIM
-TinyGPSCustom P_timestamp;
-TinyGPSCustom P_addr;
-TinyGPSCustom P_addrtype;
-TinyGPSCustom P_actype;
-TinyGPSCustom P_lat;
-TinyGPSCustom P_lon;
-TinyGPSCustom P_alt;
-TinyGPSCustom P_speed;
-TinyGPSCustom P_course;
-TinyGPSCustom P_vs;
-TinyGPSCustom P_turnrate;
-
-// call this to try other baud rates if the default 9600 failed to receive NMEA
-static gnss_id_t probe_baud_rates()
-{
-    if (settings->mode == SOFTRF_MODE_GPSBRIDGE)  // do not change baud rate
-        return generic_nmea_probe();              // just try one more time at same rate
-    gnss_id_t rval = GNSS_MODULE_NONE;
-    for (int i=BAUD_115200; i>=BAUD_9600; i--) {
-        unsigned long baudrate = baudrates[i];
-#if defined(ARDUINO_ARCH_NRF52)
-        Serial_GNSS_In.flush();
-        Serial_GNSS_In.end();
-        SoC->swSer_begin(baudrate);   // because updateBaudRate() not supported
-#else
-        Serial_GNSS_In.updateBaudRate(baudrate);
-#endif
-        Serial.print(F("Trying baud rate... "));
-        Serial.println(baudrate);
-        delay(500);
-        rval = generic_nmea_probe();
-        if (rval == GNSS_MODULE_NMEA) {
-            Serial.println(F("... got NMEA!"));
-            break;
-        }
-#if !defined(EXCLUDE_GNSS_UBLOX) && defined(ENABLE_UBLOX_RFS)
-        if (hw_info.model == SOFTRF_MODEL_PRIME_MK2 ||
-            hw_info.model == SOFTRF_MODEL_PRIME_MK3) {
-            // no NMEA, try UBX
-            byte version = ublox_version();
-            if (version == GNSS_MODULE_U6 ||
-                version == GNSS_MODULE_U7 ||
-                version == GNSS_MODULE_U8) {
-                    Serial.println(F("... got UBX!"));
-                    // rval still == GNSS_MODULE_NONE
-                    // but baud rate is now correct
-                    // and later code will find the UBX
-                    break;
-            }
-        }
-#endif
-    }
-    return rval;
-}
-
 byte GNSS_setup() {
 
-  if (hw_info.model == SOFTRF_MODEL_PRIME_MK2 /* && hw_info.revision >= 8 */)
-      is_prime_mk2 = true;
+  gnss_id_t gnss_id = GNSS_MODULE_NONE;
 
-  //gnss_id_t gnss_id = GNSS_MODULE_NONE;
-
-#if defined(USE_SD_CARD)
-  if ((! is_prime_mk2) || (settings->debug_flags & DEBUG_SIMULATE) == 0
-      || ((! SIMfileOpen) && (settings->gnss_pins != EXT_GNSS_NONE))) {
-         // this assumes SD_setup() is called before GNSS_setup()
-#else
-  if ((! is_prime_mk2) || (settings->debug_flags & DEBUG_SIMULATE) == 0
-      || (settings->gnss_pins != EXT_GNSS_NONE)) {
-#endif
-      unsigned long baudrate = SERIAL_IN_BR;
-      if (settings->mode == SOFTRF_MODE_GPSBRIDGE)
-          baudrate = baudrates[settings->baud_rate];  // a way to reach a misconfigured GNSS module
-      SoC->swSer_begin(baudrate);
-      delay(500);  // added to make sure swSer is ready
-  }
-
-  if (is_prime_mk2 && settings->debug_flags & DEBUG_SIMULATE) {
-      const char *psrf_p = "PFSIM";
-      int term_num = 1;
-      P_timestamp.begin (gnss, psrf_p, term_num++);   // for "target" data sentences
-      P_addr.begin      (gnss, psrf_p, term_num++);
-      P_addrtype.begin  (gnss, psrf_p, term_num++);
-      P_actype.begin    (gnss, psrf_p, term_num++);
-      P_lat.begin       (gnss, psrf_p, term_num++);
-      P_lon.begin       (gnss, psrf_p, term_num++);
-      P_alt.begin       (gnss, psrf_p, term_num++);
-      P_speed.begin     (gnss, psrf_p, term_num++);
-      P_course.begin    (gnss, psrf_p, term_num++);
-      P_vs.begin        (gnss, psrf_p, term_num++);
-      P_turnrate.begin  (gnss, psrf_p, term_num++);
-      GNSS_cnt = 0;
-      gnss_chip = &generic_nmea_ops;
-      return GNSS_MODULE_NMEA;
-  }
+  SoC->swSer_begin(SERIAL_IN_BR);
 
   if (hw_info.model == SOFTRF_MODEL_PRIME_MK2 ||
-//    hw_info.model == SOFTRF_MODEL_PRIME_MK3 ||
-//    hw_info.model == SOFTRF_MODEL_UNI       ||
+      hw_info.model == SOFTRF_MODEL_PRIME_MK3 ||
+      hw_info.model == SOFTRF_MODEL_PRIME_MK4 ||
+      hw_info.model == SOFTRF_MODEL_UNI       ||
       hw_info.model == SOFTRF_MODEL_BADGE     ||
-//    hw_info.model == SOFTRF_MODEL_ACADEMY   ||
-//    hw_info.model == SOFTRF_MODEL_LEGO      ||
-//    hw_info.model == SOFTRF_MODEL_ES        ||
-//    hw_info.model == SOFTRF_MODEL_BALKAN    ||
-//    hw_info.model == SOFTRF_MODEL_HAM       ||
-//    hw_info.model == SOFTRF_MODEL_MIDI      ||
-//    hw_info.model == SOFTRF_MODEL_ECO       ||
-//    hw_info.model == SOFTRF_MODEL_INK       ||
+      hw_info.model == SOFTRF_MODEL_ACADEMY   ||
+      hw_info.model == SOFTRF_MODEL_LEGO      ||
+      hw_info.model == SOFTRF_MODEL_ES        ||
+      hw_info.model == SOFTRF_MODEL_BALKAN    ||
+      hw_info.model == SOFTRF_MODEL_HAM       ||
+      hw_info.model == SOFTRF_MODEL_MIDI      ||
+      hw_info.model == SOFTRF_MODEL_ECO       ||
+      hw_info.model == SOFTRF_MODEL_INK       ||
       hw_info.model == SOFTRF_MODEL_CARD      ||
-//    hw_info.model == SOFTRF_MODEL_COZY      ||
+      hw_info.model == SOFTRF_MODEL_CARD_MK2  ||
+      hw_info.model == SOFTRF_MODEL_CARD_MK3  ||
+      hw_info.model == SOFTRF_MODEL_COZY      ||
       hw_info.model == SOFTRF_MODEL_HANDHELD  ||
       hw_info.model == SOFTRF_MODEL_GIZMO     ||
-//    hw_info.model == SOFTRF_MODEL_NANO      ||
-//    hw_info.model == SOFTRF_MODEL_DECENT    ||
-//    hw_info.model == SOFTRF_MODEL_NEO       ||
-//    hw_info.model == SOFTRF_MODEL_SOLARIS   ||
+      hw_info.model == SOFTRF_MODEL_NANO      ||
+      hw_info.model == SOFTRF_MODEL_DECENT    ||
+      hw_info.model == SOFTRF_MODEL_NEO       ||
+      hw_info.model == SOFTRF_MODEL_SOLARIS   ||
       hw_info.model == SOFTRF_MODEL_POCKET    ||
-//    hw_info.model == SOFTRF_MODEL_LABUBU    ||
-//    hw_info.model == SOFTRF_MODEL_CONCORDE  ||
-//    hw_info.model == SOFTRF_MODEL_RUGGED    ||
+      hw_info.model == SOFTRF_MODEL_LABUBU    ||
+      hw_info.model == SOFTRF_MODEL_CONCORDE  ||
+      hw_info.model == SOFTRF_MODEL_RUGGED    ||
+      hw_info.model == SOFTRF_MODEL_RETRO_MK2 ||
+      hw_info.model == SOFTRF_MODEL_STYLUS    ||
+      hw_info.model == SOFTRF_MODEL_NODARA    ||
       hw_info.model == SOFTRF_MODEL_AIRVENTURE)
   {
     // power on by wakeup call
-    Serial_GNSS_Out.write((uint8_t) 0); GNSS_FLUSH(); delay(1000);
+    Serial_GNSS_Out.write((uint8_t) 0); GNSS_FLUSH(); delay(500);
   }
 
 #if !defined(EXCLUDE_GNSS_SONY)
-  gnss_id = (gnss_id == GNSS_MODULE_NONE ?
-              (gnss_chip = &sony_ops,         gnss_chip->probe()) : gnss_id);
+  gnss_id = gnss_id == GNSS_MODULE_NONE ?
+            (gnss_chip = &sony_ops,         gnss_chip->probe()) : gnss_id;
 #endif /* EXCLUDE_GNSS_SONY */
 
-  if (gnss_id == GNSS_MODULE_NONE) {               // not Sony, listen for $G sentences
-      gnss_id = generic_nmea_ops.probe();
-      if (gnss_id == GNSS_MODULE_NONE) {           // no NMEA sentences seen
-          Serial.println(F("No GNSS NMEA at 9600 baud"));
-          delay(500);
-          gnss_id = probe_baud_rates();       // try other baud rates, ending with 9600 
-      }
-  }
+  gnss_id = gnss_id == GNSS_MODULE_NONE ?
+            (gnss_chip = &generic_nmea_ops, gnss_chip->probe()) : gnss_id;
 
-  if (gnss_id == GNSS_MODULE_NONE) {               // no NMEA sentences seen at any baud rate
+  if (gnss_id == GNSS_MODULE_NONE) {
 
 #if !defined(EXCLUDE_GNSS_UBLOX) && defined(ENABLE_UBLOX_RFS)
     if (hw_info.model == SOFTRF_MODEL_PRIME_MK2 ||
@@ -1830,178 +1415,113 @@ byte GNSS_setup() {
 
       if (version == GNSS_MODULE_U6 ||
           version == GNSS_MODULE_U7 ||
-          version == GNSS_MODULE_U8) {   // UBX connection at 9600 baud did work
+          version == GNSS_MODULE_U8) {
 
-        gnss_chip = &ublox_ops;
+        Serial.println(F("WARNING: Misconfigured UBLOX GNSS detected!"));
+        Serial.print(F("Reset to factory default state: "));
 
-        Serial.println(F("WARNING: UBLOX GNSS detected but no NMEA!"));
-        gnss_id = generic_nmea_ops.probe();    // try one more time, following UBX response
-        if (gnss_id == GNSS_MODULE_NMEA) {
+        ublox_factory_reset();
 
-            gnss_id = (gnss_id_t) version;     // got NMEA on the third time
-            Serial.println(F("... OK after ublox_version()"));
-            // and fall through to probe() call below
+        gnss_id = generic_nmea_ops.probe();
 
-        } else {
-
-          Serial.print(F("Reset UBLOX GNSS to factory default config: "));
-
-          //(void) ublox_factory_reset(true);
-          (void) ublox_factory_reset(false);    // reset config, but do a warmstart
-
-          gnss_id = generic_nmea_ops.probe();    // try again listening for NMEA
-          if (gnss_id == GNSS_MODULE_NONE)
-              gnss_id = probe_baud_rates();
-
-          if (gnss_id == GNSS_MODULE_NONE) {
-            Serial.println(F("FAILURE"));
-            return (byte) gnss_id;
-          }
-
-          gnss_id = (gnss_id_t) version;     // we know it is a UBLOX
-          Serial.println(F("SUCCESS"));      // and fall through to probe() call below
+        if (gnss_id == GNSS_MODULE_NONE) {
+          Serial.println(F("FAILURE"));
+          return (byte) gnss_id;
         }
-
+        Serial.println(F("SUCCESS"));
       } else {
-          Serial.println(F("WARNING: no NMEA and Ublox GNSS not detected (at any baud rate)"));
-          return (byte) gnss_id;    // GNSS_MODULE_NONE
+        return (byte) gnss_id;
       }
-
-    } else   // not SOFTRF_MODEL_PRIME_MK*
+    } else
 #endif /* EXCLUDE_GNSS_UBLOX && ENABLE_UBLOX_RFS */
 
-        return (byte) gnss_id;    // GNSS_MODULE_NONE
+        return (byte) gnss_id;
   }
 
 #if !defined(EXCLUDE_GNSS_UBLOX)
-  gnss_id = (gnss_id == GNSS_MODULE_NMEA ?
-              (gnss_chip = &ublox_ops,  gnss_chip->probe()) : gnss_id);
+  gnss_id = gnss_id == GNSS_MODULE_NMEA ?
+            (gnss_chip = &ublox_ops,  gnss_chip->probe()) : gnss_id;
 #endif /* EXCLUDE_GNSS_UBLOX */
 #if !defined(EXCLUDE_GNSS_MTK)
-  gnss_id = (gnss_id == GNSS_MODULE_NMEA ?
-              (gnss_chip = &mtk_ops,    gnss_chip->probe()) : gnss_id);
+  gnss_id = gnss_id == GNSS_MODULE_NMEA ?
+            (gnss_chip = &mtk_ops,    gnss_chip->probe()) : gnss_id;
 #endif /* EXCLUDE_GNSS_MTK */
+#if !defined(EXCLUDE_GNSS_AT65)
+  gnss_id = gnss_id == GNSS_MODULE_NMEA ?
+            (gnss_chip = &at65_ops,   gnss_chip->probe()) : gnss_id;
+#endif /* EXCLUDE_GNSS_AT65 */
+#if !defined(EXCLUDE_GNSS_UC65)
+  gnss_id = gnss_id == GNSS_MODULE_NMEA ?
+            (gnss_chip = &uc65_ops,   gnss_chip->probe()) : gnss_id;
+#endif /* EXCLUDE_GNSS_UC65 */
 #if !defined(EXCLUDE_GNSS_AG33)
-  gnss_id = (gnss_id == GNSS_MODULE_NMEA ?
-              (gnss_chip = &ag33_ops,   gnss_chip->probe()) : gnss_id);
+  gnss_id = gnss_id == GNSS_MODULE_NMEA ?
+            (gnss_chip = &ag33_ops,   gnss_chip->probe()) : gnss_id;
 #endif /* EXCLUDE_GNSS_AG33 */
 #if !defined(EXCLUDE_GNSS_GOKE)
-  gnss_id = (gnss_id == GNSS_MODULE_NMEA ?
-              (gnss_chip = &goke_ops,   gnss_chip->probe()) : gnss_id);
+  gnss_id = gnss_id == GNSS_MODULE_NMEA ?
+            (gnss_chip = &goke_ops,   gnss_chip->probe()) : gnss_id;
 #endif /* EXCLUDE_GNSS_GOKE */
-#if !defined(EXCLUDE_GNSS_AT65)
-  gnss_id = (gnss_id == GNSS_MODULE_NMEA ?
-              (gnss_chip = &at65_ops,   gnss_chip->probe()) : gnss_id);
-#endif /* EXCLUDE_GNSS_AT65 */
 
-  Serial.print("GNSS type found: ");
-  Serial.println(GNSS_name[gnss_id]);
-
-  gnss_chip = (gnss_id == GNSS_MODULE_NMEA ? &generic_nmea_ops : gnss_chip);
-
-#if defined(ARDUINO_ARCH_NRF52)
-  // for models without a PPS connection, if missed identifying the chip type,
-  // switch to the real thing, to adjust the GGA & RMC timing assumptions
-  if (gnss_id == GNSS_MODULE_NMEA) {
-      if (hw_info.model == SOFTRF_MODEL_CARD) {
-          gnss_chip = &ag33_ops;
-          gnss_id = GNSS_MODULE_AG33;
-      } else if (hw_info.model == SOFTRF_MODEL_POCKET
-                 || hw_info.model == SOFTRF_MODEL_HANDHELD) {
-          gnss_chip = &at65_ops;
-          gnss_id = GNSS_MODULE_AT65;
-      }
-  }
-#endif
+  gnss_chip = gnss_id == GNSS_MODULE_NMEA ? &generic_nmea_ops : gnss_chip;
 
   if (gnss_chip) gnss_chip->setup();
 
-  uint8_t pps_pin = get_pps_pin();
-  if (pps_pin != SOC_UNUSED_PIN
-#if defined(ESP32)
-   && ESP32_pin_reserved(pps_pin, false, "GNSS PPS") == false
-#endif
-   ) {
-      //bool rising = true;
-      //if (gnss_id == GNSS_MODULE_U7) {
-      //    if (ublox_query(0x06, 0x31, 2000) == true) {       // CFG-TP5
-      //        Serial.printf("U7 time pulse flags: %02X\r\n", GNSSbuf[28]);
-      //        rising = ((GNSSbuf[28] & 0x40) != 0);
-      //    }
-      //}
-      pinMode(pps_pin, INPUT_PULLDOWN);
+  if (SOC_GPIO_PIN_GNSS_PPS != SOC_UNUSED_PIN) {
+    pinMode(SOC_GPIO_PIN_GNSS_PPS, INPUT);
 #if !defined(NOT_AN_INTERRUPT)
-      attachInterrupt(digitalPinToInterrupt(pps_pin), SoC->GNSS_PPS_handler, RISING);
-//    attachInterrupt(digitalPinToInterrupt(pps_pin), SoC->GNSS_PPS_handler, (rising ? RISING : FALLING));
+    attachInterrupt(digitalPinToInterrupt(SOC_GPIO_PIN_GNSS_PPS),
+                    SoC->GNSS_PPS_handler, RISING);
 #else
-      int interrupt_num = digitalPinToInterrupt(pps_pin);
-      if (interrupt_num != NOT_AN_INTERRUPT)
-        attachInterrupt(interrupt_num, SoC->GNSS_PPS_handler, RISING);
-//      attachInterrupt(interrupt_num, SoC->GNSS_PPS_handler, (rising ? RISING : FALLING));
+    int interrupt_num = digitalPinToInterrupt(SOC_GPIO_PIN_GNSS_PPS);
+    if (interrupt_num != NOT_AN_INTERRUPT) {
+#if defined(plat_attachInterrupt_func)
+      plat_attachInterrupt_func(SOC_GPIO_PIN_GNSS_PPS, SoC->GNSS_PPS_handler,
+                                RISING);
+#else
+      attachInterrupt(interrupt_num, SoC->GNSS_PPS_handler, RISING);
+#endif /* plat_attachInterrupt_func */
+    }
 #endif
-  } else {
-      settings->ppswire = 0;
   }
 
-#if defined(USE_NMEALIB)
-//Serial.println("GNSS_setup: using NMEALIB");
-#else
-//Serial.println("GNSS_setup: not using NMEALIB");
-#endif
-
-//#if defined(USE_NMEA_CFG)
-  NMEA_Source = DEST_NONE;
-//#endif /* USE_NMEA_CFG */
+#if defined(USE_NMEA_CFG)
+  C_NMEA_Source = settings->nmea_out;
+#endif /* USE_NMEA_CFG */
 
   return (byte) gnss_id;
 }
 
 void GNSS_loop()
 {
-
-#if defined(ESP32)
-  if (gnss_needs_reset) {
-      gnss_needs_reset = false;
-      reset_gnss();
-      Serial.println("Rebooting...");
-      delay(1000);
-      reboot();
-  }
-#endif
-
   PickGNSSFix();
 
   /*
    * Both GGA and RMC NMEA sentences are required.
    * No fix when any of them is missing or lost.
-   * Valid date is critical for legacy protocol (only).
+   * Valid date is crucial for legacy protocol (only).
    */
-  GNSS_fix_cache = gnss.location.isValid() && !badGGA    &&
+  FixQuality q   = gnss.location.Quality();
+  GNSS_fix_cache = gnss.location.isValid()               &&
                    gnss.altitude.isValid()               &&
                    gnss.date.isValid()                   &&
+                  (q >= GPS && q <= FloatRTK)            &&
                   (gnss.location.age() <= NMEA_EXP_TIME) &&
                   (gnss.altitude.age() <= NMEA_EXP_TIME) &&
                   (gnss.date.age()     <= NMEA_EXP_TIME);
 
-  if (gnss_chip) gnss_chip->loop();
-
-  if (! GNSS_fix_cache)
-      return;
-  
-  if (leap_valid != 1)
-      (void) leap_seconds_valid();  // periodically check again
-
   GNSSTimeSync();
+
+  if (gnss_chip) gnss_chip->loop();
 }
 
 void GNSS_fini()
 {
-  uint8_t pps_pin = get_pps_pin();
-  if (pps_pin != SOC_UNUSED_PIN) {
+  if (SOC_GPIO_PIN_GNSS_PPS != SOC_UNUSED_PIN) {
 #if !defined(NOT_AN_INTERRUPT)
-    detachInterrupt(digitalPinToInterrupt(pps_pin));
+    detachInterrupt(digitalPinToInterrupt(SOC_GPIO_PIN_GNSS_PPS));
 #else
-    int interrupt_num = digitalPinToInterrupt(pps_pin);
+    int interrupt_num = digitalPinToInterrupt(SOC_GPIO_PIN_GNSS_PPS);
     if (interrupt_num != NOT_AN_INTERRUPT) {
       detachInterrupt(interrupt_num);
     }
@@ -2037,440 +1557,99 @@ void GNSSTimeSync()
             gnss.date.month(),
             gnss.date.year());
     GNSSTimeSyncMarker = millis();
-
-// piggy-back on this once-a-minute timer to show GNSS timing stats if collected
-#if defined(ENABLE_GNSS_STATS)
-    if (gnss_stats.gga_count > 100) {
-        Serial.print("Average GGA ms after PPS: ");
-        Serial.println(gnss_stats.gga_time_ms / gnss_stats.gga_count);
-        gnss_stats.gga_time_ms = 0;
-        gnss_stats.gga_count = 0;
-    }
-    if (gnss_stats.rmc_count > 100) {
-        Serial.print("Average RMC ms after PPS: ");
-        Serial.println(gnss_stats.rmc_time_ms / gnss_stats.rmc_count);
-        gnss_stats.rmc_time_ms = 0;
-        gnss_stats.rmc_count = 0;
-    }
-#endif
   }
-}
-
-int int2digits(const char *p)
-{
-    return (10*(p[0]-'0') + (p[1]-'0'));
-}
-
-static struct {
-    uint32_t hms;
-    uint32_t addr;
-    float lat;
-    float lon;
-    float alt;
-    float speed;
-    float course;
-    float vs;
-    float turnrate;
-    uint8_t addrtype;
-    uint8_t actype;
-    //uint8_t hour;
-    //uint8_t minute;
-    //uint8_t second;
-    bool waiting;
-} pfsim;
-
-void add_pfsim_traffic()
-{
-    if (! pfsim.waiting)
-        return;
-    uint32_t hour   = (uint32_t) gnss.time.hour();
-    uint32_t minute = (uint32_t) gnss.time.minute();
-    uint32_t second = (uint32_t) gnss.time.second();
-    uint32_t gnss_hms = (second + 60 * (minute + 60 * hour));
-    if (pfsim.hms < gnss_hms) {
-        pfsim.waiting = false;   // too late
-        return;
-    }
-    if (pfsim.hms > gnss_hms)    // too early
-        return;
-    //fo = EmptyFO;
-    EmptyFO(&fo);
-    fo.protocol = RF_PROTOCOL_LATEST;
-    fo.addr_type = pfsim.addrtype;
-    fo.timestamp = OurTime;
-    fo.addr = pfsim.addr;
-    fo.latitude = pfsim.lat;
-    fo.longitude = pfsim.lon;
-    fo.altitude = pfsim.alt;   // was  - ThisAircraft.geoid_separation;
-    fo.course = pfsim.course;
-    fo.speed = (1.0 / _GPS_MPS_PER_KNOT) * pfsim.speed;
-    fo.vs = pfsim.vs * (_GPS_FEET_PER_METER * 60.0);
-    fo.gnsstime_ms = millis();
-    fo.turnrate = pfsim.turnrate;
-    fo.aircraft_type = pfsim.actype;
-    fo.airborne = 1;
-    fo.circling = (fo.turnrate < 10.0) ? -1 : ((fo.turnrate > 10.0) ? 1 : 0);
-    fo.tx_type = TX_TYPE_FLARM;
-    AddTraffic(&fo, "SIM", (size_t) 4);
-    pfsim.waiting = false;
-}
-
-void process_pfsim_sentence()
-{
-    if (! (settings->debug_flags & DEBUG_SIMULATE))
-        return;
-    if (! P_timestamp.isUpdated())
-        return;
-    const char *p = P_timestamp.value();
-    uint32_t hour   = int2digits(&p[0]);
-    uint32_t minute = int2digits(&p[2]);
-    uint32_t second = int2digits(&p[4]);
-    pfsim.hms = (second + 60 * (minute + 60 * hour));
-    pfsim.addr = strtol(P_addr.value(),NULL,16);
-    pfsim.lat = atof(P_lat.value());
-    pfsim.lon = atof(P_lon.value());
-    pfsim.alt = atof(P_alt.value());
-    pfsim.speed = atof(P_speed.value());
-    pfsim.course = atof(P_course.value());
-    pfsim.vs = atof(P_vs.value());
-    pfsim.turnrate = atof(P_turnrate.value());
-    pfsim.addrtype = atoi(P_addrtype.value());
-    pfsim.actype = atoi(P_actype.value());
-    pfsim.waiting = true;
-    add_pfsim_traffic();   // will turn pfsim.waiting off unless too early
-}
-
-// determine in one place (here) when a "new fix" is obtained
-// - no longer need to handle this in SoftRF.ino and in Time.cpp
-uint8_t Try_GNSS_sentence() {
-
-    static uint32_t prev_fix_ms = 0;
-    static uint32_t new_gga_ms  = 0;
-    static uint32_t new_rmc_ms  = 0;
-    static int ndx = sizeof(GNSSbuf)-2;
-    static char old_sec = '\0';
-
-    char c = GNSSbuf[GNSS_cnt];
-    if (c == '$')
-        ndx = GNSS_cnt;
-    if (gnss.encode(c) == false)
-        return 0;
-    if (GNSS_cnt < ndx+6)
-        return 0;
-
-    // if got here, gnss.encode said it is a valid sentence
-    size_t write_size = GNSS_cnt;
-    if (c=='\r' || c=='\n') {
-        --write_size;
-        //c = GNSSbuf[write_size];
-        //if (c=='\r' || c=='\n')
-        //    --write_size;
-    }
-    write_size = write_size - ndx + 1;    // \r\n not included
-    char *gb = (char *) &GNSSbuf[ndx];
-    ndx = sizeof(GNSSbuf)-2;             // anticipating next sentence
-
-    bool is_g = (gb[1]=='G');
-    bool is_p = (gb[1]=='P');
-    if (!is_g && !is_p)
-        return 0;        // not a GNSS sentence
-    if (gb[6] != ',')
-        return 0;        // not $GPGGA, $GPRMC, etc
-
-    if (is_p) {
-#if 0
-        // SoftRF config sentences now handled in NMEA_bridge_send() only
-        if (gb[2]=='S' && ((gb[3]=='R' && gb[4]=='F') || (gb[3]=='K' && gb[4]=='V'))) {
-            NMEA_Process_SRF_SKV_Sentences();
-            GNSSbuf[GNSS_cnt+1] = '\0';
-            Serial.println(gb);
-            return 2;
-        }
-#endif
-        // But PFSIM is handled here
-        if (gb[2]=='F' && gb[3]=='S' && gb[4]=='I' && gb[5]=='M') {
-            process_pfsim_sentence();
-            GNSSbuf[GNSS_cnt+1] = '\0';
-            Serial.println(gb);
-            return 2;
-        }
-
-        return 0;    // ignore $PGRMZ
-    }
-
-    bool is_gga = (is_g && gb[3]=='G' && gb[4]=='G' && gb[5]=='A');
-    bool is_rmc = false;
-    if (! is_gga)
-      is_rmc = (is_g && gb[3]=='R' && gb[4]=='M' && gb[5]=='C');
-    uint32_t now_ms = millis();
-    if (now_ms > prev_fix_ms + 600) {           // expect one fix per second
-      gnss_new_fix = gnss_new_time = false;     // withdraw what was not consumed
-      if ((is_gga && new_gga_ms != 0) || (is_rmc && new_rmc_ms != 0)
-                 || (latest_Commit_Time != 0 && now_ms > latest_Commit_Time + 600)) {
-          // other sentence failed to arrive within same second - start over
-          latest_Commit_Time = 0;
-          new_gga_ms  = 0;
-          new_rmc_ms  = 0;
-      }
-      if (is_gga && gb[12] != old_sec) {   // extra check that it's a new second
-          new_gga_ms = now_ms;
-          old_sec = gb[12];
-          if (! latest_Commit_Time) {
-              latest_Commit_Time = now_ms - gnss.time.age();  // for use by Time_loop()
-              // age() should be small since we just now did gnss.encode().
-              gnss_time_from_rmc = false;    // GGA arrived before RMC
-          }
-          if (write_size > 40) {
-              badGGA = false;
-              strncpy(GPGGA_Copy, gb, write_size);  // for traffic alarm logging
-              GPGGA_Copy[write_size] = '\0';
-          } else {
-if (! badGGA) {
-Serial.println(F("GGA sentence too short:"));
-gb[write_size] = '\0';
-Serial.println(gb);
-}
-              badGGA = true;
-              GNSS_fix_cache = false;
-              GPGGA_Copy[7] = '\0';
-          }
-      }
-      if (is_rmc) {
-          new_rmc_ms = now_ms;
-          if (! latest_Commit_Time) {
-              latest_Commit_Time = now_ms - gnss.time.age();
-              gnss_time_from_rmc = true;     // RMC arrived before GGA
-          }
-      }
-      if (new_gga_ms && new_rmc_ms) {   // received both GGA & RMC sentences
-#if defined(ENABLE_GNSS_STATS)
-          uint32_t pps = ref_time_ms;   // maintained in Time.cpp
-          uint32_t when;
-          if (new_gga_ms > pps) {
-              when = new_gga_ms - pps;
-              if (when > 1000)   when -= 1000;
-          } else {
-              when = pps - new_gga_ms;
-              if (when > 1000)   when -= 1000;
-              when = 1000 - when;
-          }
-          if (when < 1000) {
-              gnss_stats.gga_time_ms += when;
-              gnss_stats.gga_count++;
-          }
-          if (new_rmc_ms > pps) {
-              when = new_rmc_ms - pps;
-              if (when > 1000)   when -= 1000;
-          } else {
-              when = pps - new_rmc_ms;
-              if (when > 1000)   when -= 1000;
-              when = 1000 - when;
-          }
-          if (when < 1000) {
-              gnss_stats.rmc_time_ms += when;
-              gnss_stats.rmc_count++;
-          }
-#endif /* ENABLE_GNSS_STATS */
-          new_gga_ms  = 0;              // reset markers
-          new_rmc_ms  = 0;
-          prev_fix_ms = now_ms;         // for timing the wait for next fix
-          gnss_new_fix  = true;         // flags for external consumption
-          gnss_new_time = true;         // will be reset to false when consumed
-      }
-    }
-    // get here even if within same second, to output GSV to NMEA destinations
-
-    if (settings->nmea_g == 0 && settings->nmea2_g == 0)
-        return 1;
-
-    uint16_t nmeatype = NMEA_G_OTHER;
-    if (is_gga || is_rmc) {
-        nmeatype = NMEA_G;
-    } else if (is_g) {
-        if (((settings->nmea_g | settings->nmea2_g) & NMEA_G_NONBASIC) == 0)
-            return 1;
-        if (/* is_g && */ gb[3]=='G' && gb[4]=='S') {
-            if (gb[5]=='A')  nmeatype = NMEA_G_GSA;
-            else
-            if (gb[5]=='T')  nmeatype = NMEA_G_GST;
-            else
-            if (gb[5]=='V')  nmeatype = NMEA_G_GSV;
-        }
-    }
-
-    /*
-     * Work around issue with "always 0.0,M" GGA geoid separation value
-     * given by some Chinese GNSS chipsets
-     */
-#if defined(USE_NMEALIB)
-    if (is_gga && gnss.separation.meters() == 0.0) {
-        NMEA_GGA();
-            // GGA is output either indirectly (via NMEA_GGA()) or directly (below).
-            // Observed on a T-Beam: NMEA_GGA() while no fix, then direct.
-    }
-    else
-#endif
-    {
-        if (is_g && settings->gn_to_gp) {   // convert $GN, $GA, $GL to $GP if needed
-            gb[2] = 'P';
-            (void) NMEA_add_checksum(gb);   // since we patched the sentence
-        }
-        NMEA_Outs(nmeatype, gb, write_size, true);
-    }
-    return 1;
 }
 
 void PickGNSSFix()
 {
-  uint8_t c = 0;
+  bool isValidSentence = false;
+  int ndx;
+  int c = -1;
 
-#if defined(ESP32)
-  if (is_prime_mk2) {
-
-    if (settings->debug_flags & DEBUG_SIMULATE) {
-      static uint8_t SentenceType = 0;
-#if defined(USE_SD_CARD)
-      if (TARGETfileOpen && GNSS_cnt == 0) {
-        add_pfsim_traffic();   // if any waiting and its time has arrived
-        while (! pfsim.waiting) {
-          if (!TARGETfile.available()) {
-            GNSS_cnt = 0;
-            break;
-          }
-          c = TARGETfile.read();
-          GNSSbuf[GNSS_cnt] = c;
-          SentenceType = Try_GNSS_sentence();
-          if (c=='\n' || GNSS_cnt == sizeof(GNSSbuf)-1) {
-            GNSS_cnt = 0;
-            if (SentenceType)   // got valid sentence
-                return;         // allow main loop to report, will get back here later
-          } else {
-            GNSS_cnt++;
-            yield();
-          }
-        }
-      }
-#endif
-      static uint8_t d = 0;
-      static bool pfsim_sentence = false;
-      // read simulated GNSS or PFSIM sentences from either a file or the serial port
-      static uint32_t burst_start = 0;
-      static uint32_t next_burst = 40200;   // start sim running 40s after boot
-//Serial.printf("PickGNSSFix(): millis %d next_burst %d\r\n", millis(), next_burst);
-      bool ext_gnss = (settings->gnss_pins != EXT_GNSS_NONE);
-      while (true) {
-#if defined(USE_SD_CARD)
-        if (SIMfileOpen) {
-          if (millis() < next_burst)        // ignore input until next simulated second
-              return;
-          if (!SIMfile.available())
-              return;
-          c = SIMfile.read();
-        } else
-#endif
-        {
-          // let external source decide timing
-          if (ext_gnss) {                             // read from external GNSS port
-              if (Serial_GNSS_In.available() <= 0)
-                  return;
-              c = Serial_GNSS_In.read();
-          } else {                                    // read from USB port
-              if (SerialOutput.available() <= 0)
-                  return;
-              c = SerialOutput.read();
-          }
-        }
-        if (GNSS_cnt == 0) {
-          SentenceType = 0;
-          if (c == '.' || c == '\r' || c == '\n') {
-            // a blank line or starting with '.' means: wait for next second
-            if (burst_start != 0) {
-                next_burst = ref_time_ms + 1100;  // 100 ms after next simulated PPS
-                burst_start = 0;
-            } else if (c == '.') {
-                next_burst += 1000;               // ".." for a 2-sec delay, etc
-            } else if (c == '\n' && d == '\n') {
-                    next_burst += 1000;           // 2 blank lines for a 2-sec delay, etc
-            }
-            // '\r' ignored unless burst_start != 0
-            if (c != '\r')
-                d = c;
-            return;
-          }
-          // else if (c == 'B') process IGC B-record as sim input ?
-        }
-        d = 0;
-        if (isPrintable(c) || c == '\r' || c == '\n') {
-          if (burst_start == 0)
-              burst_start = millis();
-          GNSSbuf[GNSS_cnt] = c;
-          uint8_t rval = Try_GNSS_sentence();
-          if (rval != 0)
-              SentenceType = rval;
-          //if (SentenceType) {
-          //    GNSSbuf[GNSS_cnt+1] = '\n';
-          //    GNSSbuf[GNSS_cnt+2] = '\0';
-          //    Serial.print("sim> ");
-          //    Serial.println((const char *) GNSSbuf);
-          //}
-          if (c=='\n' || GNSS_cnt == sizeof(GNSSbuf)-1) {
-            GNSS_cnt = 0;
-            if (SentenceType)   // got valid sentence
-                return;              // break to allow main loop to run
-          } else {
-            GNSS_cnt++;
-            yield();
-          }
-        }
-      }        // infinite loop unless !available() above, or pausing, or SentenceType == 2
-      return;
-    }              // end of if (settings->debug_flags & DEBUG_SIMULATE)
-
-    // only use the internal (or add-on serial) GNSS, leave other ports alone for data bridging
-    while (true) {
-      if (Serial_GNSS_In.available() > 0) {
-       c = Serial_GNSS_In.read();
-      } else {
-        /* return back if no input data */
-        return;
-      }
-      if (c == -1) {
-        /* retry */
-        continue;
-      }
-      if (isPrintable(c) || c == '\r' || c == '\n') {
-        GNSSbuf[GNSS_cnt] = c;
-      } else {
-        /* ignore */
-        continue;
-      }
-      NMEA_Source = DEST_NONE;
-      (void) Try_GNSS_sentence();
-      //if (GNSSbuf[GNSS_cnt] == '\n' || GNSS_cnt == sizeof(GNSSbuf)-1) {
-      if (c == '\r' || c == '\n' || GNSS_cnt == sizeof(GNSSbuf)-1) {
-        GNSS_cnt = 0;
-      } else {
-        GNSS_cnt++;
-        yield();
-      }
-    }        // infinite loop unless !Serial_GNSS_In.available() above
-
-    return;
-
-  }       // end of if (is_prime_mk2)
-#endif
-
-  // models other than the T-Beam:
-
+  /*
+   * Check SW/HW UARTs, USB and BT for data
+   * WARNING! Make use only one input source at a time.
+   */
   while (true) {
-
-    // only use the internal GNSS, leave other ports alone for data bridging
-    // - removed the polling here of serial, BT etc
-    // - they are polled in NMEA_loop() for config commands
-
+#if defined(SOFTRF_ENABLE_FNF)
+    uint8_t fnf_source = NMEA_OFF;
+#endif
+#if !defined(USE_NMEA_CFG)
     if (Serial_GNSS_In.available() > 0) {
       c = Serial_GNSS_In.read();
-      NMEA_Source = DEST_NONE;
+    } else if (Serial.available() > 0) {
+      c = Serial.read();
+#if defined(SOFTRF_ENABLE_FNF)
+      fnf_source = NMEA_USB;
+#endif
+    } else if (SoC->Bluetooth_ops && SoC->Bluetooth_ops->available() > 0) {
+      c = SoC->Bluetooth_ops->read();
+#if defined(SOFTRF_ENABLE_FNF)
+      fnf_source = NMEA_BLUETOOTH;
+#endif
+
+      /*
+       * Don't forget to disable echo:
+       *
+       * stty raw -echo -F /dev/rfcomm0
+       *
+       * GNSS input becomes garbled otherwise
+       */
+
+      // Serial.write((char) c);
+      /* Ignore Bluetooth input for a while */
+      // break;
+#else
+    /*
+     * Give priority to control channels over default GNSS input source on
+     * 'Dongle', 'Retro', 'Uni', 'Mini', 'Badge', 'Academy' and 'Lego' Editions
+     */
+
+    /* Bluetooth input is first */
+    if (SoC->Bluetooth_ops && SoC->Bluetooth_ops->available() > 0) {
+      c = SoC->Bluetooth_ops->read();
+
+      C_NMEA_Source = NMEA_BLUETOOTH;
+#if defined(SOFTRF_ENABLE_FNF)
+      fnf_source = NMEA_BLUETOOTH;
+#endif
+
+    /* USB input is second */
+    } else if (SoC->USB_ops && SoC->USB_ops->available() > 0) {
+      c = SoC->USB_ops->read();
+
+      C_NMEA_Source = NMEA_USB;
+#if defined(SOFTRF_ENABLE_FNF)
+      fnf_source = NMEA_USB;
+#endif
+
+#if defined(ARDUINO_NUCLEO_L073RZ)
+      /* This makes possible to configure S76x's built-in SONY GNSS from aside */
+      if (hw_info.model == SOFTRF_MODEL_DONGLE) {
+        Serial_GNSS_Out.write(c);
+      }
+#endif
+
+    /* Serial input is third */
+    } else if (SerialOutput.available() > 0) {
+      c = SerialOutput.read();
+
+      C_NMEA_Source = NMEA_UART;
+#if defined(SOFTRF_ENABLE_FNF)
+      fnf_source = NMEA_UART;
+#endif
+
+#if 0
+      /* This makes possible to configure HTCC-AB02S built-in GOKE GNSS from aside */
+      if (hw_info.model == SOFTRF_MODEL_MINI) {
+        Serial_GNSS_Out.write(c);
+      }
+#endif
+
+    /* Built-in GNSS input */
+    } else if (Serial_GNSS_In.available() > 0) {
+      c = Serial_GNSS_In.read();
+#endif /* USE_NMEA_CFG */
     } else {
       /* return back if no input data */
       break;
@@ -2481,6 +1660,13 @@ void PickGNSSFix()
       continue;
     }
 
+#if defined(SOFTRF_ENABLE_FNF)
+    if (FNF_process_byte((uint8_t) c, fnf_source)) {
+      yield();
+      continue;
+    }
+#endif
+
     if (isPrintable(c) || c == '\r' || c == '\n') {
       GNSSbuf[GNSS_cnt] = c;
     } else {
@@ -2488,7 +1674,7 @@ void PickGNSSFix()
       continue;
     }
 
-#if defined(ENABLE_GNSS_STATS2)
+#if defined(ENABLE_GNSS_STATS)
     if ( (GNSS_cnt >= 5) &&
          (GNSSbuf[GNSS_cnt-5] == '$') &&
          (GNSSbuf[GNSS_cnt-4] == 'G') &&
@@ -2505,24 +1691,96 @@ void PickGNSSFix()
         gnss_stats.rmc_count++;
       }
     }
-#endif /* ENABLE_GNSS_STATS2 */
+#endif /* ENABLE_GNSS_STATS */
 
-    (void) Try_GNSS_sentence();
+    isValidSentence = gnss.encode(GNSSbuf[GNSS_cnt]);
+    if (GNSSbuf[GNSS_cnt] == '\r' && isValidSentence) {
+      for (ndx = GNSS_cnt - 4; ndx >= 0; ndx--) { // skip CS and *
+        if (settings->nmea_g && (GNSSbuf[ndx] == '$') && (GNSSbuf[ndx+1] == 'G')) {
 
-    if (c == '\r' || c == '\n' || GNSS_cnt == sizeof(GNSSbuf)-1) {
+          size_t write_size = GNSS_cnt - ndx + 1;
+
+#if 0
+          if (!strncmp((char *) &GNSSbuf[ndx+3], "GGA,", strlen("GGA,"))) {
+            GGA_Stop_Time_Marker = millis();
+
+            Serial.print("GGA Start: ");
+            Serial.print(GGA_Start_Time_Marker);
+            Serial.print(" Stop: ");
+            Serial.print(GGA_Stop_Time_Marker);
+            Serial.print(" gnss.time.age: ");
+            Serial.println(gnss.time.age());
+
+          }
+#endif
+
+          /*
+           * Work around issue with "always 0.0,M" GGA geoid separation value
+           * given by some Chinese GNSS chipsets
+           */
+#if defined(USE_NMEALIB)
+          if (hw_info.model == SOFTRF_MODEL_PRIME_MK2 &&
+              !strncmp((char *) &GNSSbuf[ndx+3], "GGA,", strlen("GGA,")) &&
+              gnss.separation.meters() == 0.0) {
+            NMEA_GGA();
+          }
+          else
+#endif
+          {
+            NMEA_Out(settings->nmea_out, &GNSSbuf[ndx], write_size, true);
+          }
+
+          break;
+        }
+      }
+
+#if defined(USE_NMEA_CFG)
+      NMEA_Process_SRF_SKV_Sentences();
+#endif /* USE_NMEA_CFG */
+    }
+
+#if defined(ENABLE_D1090_INPUT)
+    if (GNSSbuf[GNSS_cnt]   == '\n' &&
+        GNSS_cnt             >  1   &&
+        GNSSbuf[GNSS_cnt-1] == '\r' &&
+        GNSSbuf[GNSS_cnt-2] == ';')
+    {
+      int i=0;
+
+      if (GNSS_cnt > 16 && GNSSbuf[GNSS_cnt-17] == '*') {
+        for (i=0; i<14; i++) {
+          if (!isxdigit(GNSSbuf[GNSS_cnt-16+i])) break;
+        }
+        if (i>=14) {
+          D1090_Import(&GNSSbuf[GNSS_cnt-17]);
+          GNSS_cnt -= 18;
+        }
+      } else if (GNSS_cnt > 30 && GNSSbuf[GNSS_cnt-31] == '*') {
+        for (i=0; i<28; i++) {
+          if (!isxdigit(GNSSbuf[GNSS_cnt-30+i])) break;
+        }
+        if (i>=28) {
+          D1090_Import(&GNSSbuf[GNSS_cnt-31]);
+          GNSS_cnt -= 32;
+        }
+      }
+    }
+#endif /* ENABLE_D1090_INPUT */
+
+    if (GNSSbuf[GNSS_cnt] == '\n' || GNSS_cnt == sizeof(GNSSbuf)-1) {
       GNSS_cnt = 0;
     } else {
       GNSS_cnt++;
       yield();
     }
-  }    // end of while()
-
+  }
 }
 
-#if defined(USE_EGM96)
+#if !defined(EXCLUDE_EGM96)
 /*
  *  Algorithm of EGM96 geoid offset approximation was taken from XCSoar
  */
+
 static float AsBearing(float angle)
 {
   float retval = angle;
@@ -2536,14 +1794,8 @@ static float AsBearing(float angle)
   return retval;
 }
 
-void LookupSeparation(float lat, float lon)
+int LookupSeparation(float lat, float lon)
 {
-#if defined(FILESYS)
-  if (! FS_is_mounted) {
-      Serial.println(F("File system is not mounted"));
-      return;
-  }
-
   int ilat, ilon;
 
   ilat = round((90.0 - lat) / 2.0);
@@ -2551,58 +1803,12 @@ void LookupSeparation(float lat, float lon)
 
   int offset = ilat * 180 + ilon;
 
-  if (offset >= 90*180)
-    return;
+  if (offset >= egm96s_dem_len)
+    return 0;
 
   if (offset < 0)
-    return;
+    return 0;
 
-  int retval = -1;
-  File egm96file = FILESYS.open("/egm96s.dem", "r");
-  if (!egm96file) {
-      Serial.println(F("File egm96s.dem not found"));
-      return;
-  } else {
-      if (! egm96file.seek(offset, SeekSet))
-          Serial.println(F("Failed to seek to offset in egm96s.dem"));
-      else
-          retval = (int) egm96file.read();
-      egm96file.close();
-  }
-  if (retval < 0)   // not read from file
-      return;
-  retval -= 127;
-  if (retval < -120 || retval > 120) {
-      Serial.print(F("LookupSeparation(): invalid value"));
-      return;
-  }
-  geo_sep_from_file = (retval? (float) retval : 0.1);    // exactly zero means n.a.
-  Serial.print(F("LookupSeparation() retrieved: "));
-  Serial.print(retval);
-  Serial.print(F(" from offset: "));
-  Serial.println(offset);
-#endif
+  return (int) pgm_read_byte(&egm96s_dem[offset]) - 127;
 }
-
-float EGM96GeoidSeparation()
-{
-    if (settings->geoid != 0)                  // zero means n.a.
-        return (float) settings->geoid;
-    static uint32_t when_loaded = 0;
-    if ((when_loaded == 0 || millis() > when_loaded + 1200000)    // every 20 minutes
-             && ThisAircraft.latitude != 0.0 && isValidGNSSFix()) {
-        LookupSeparation (ThisAircraft.latitude, ThisAircraft.longitude);
-        when_loaded = millis();
-    }
-    return geo_sep_from_file;
-}
-
-#else
-float EGM96GeoidSeparation()
-{
-    float rval = (float) settings->geoid;
-    if (settings->geoid == 0)
-        rval += 0.1;                   // zero means n.a.
-    return rval;
-}
-#endif /* USE_EGM96 */
+#endif /* EXCLUDE_EGM96 */

@@ -4,12 +4,17 @@
 // using BCM2835 library for GPIO
 // This code has been grabbed from excellent RadioHead Library
 
-#ifdef RASPBERRY_PI
+#if defined(RASPBERRY_PI) || defined(LUCKFOX_LYRA)
 
 #ifndef RASPI_h
 #define RASPI_h
 
+#if defined(USE_BCMLIB)
 #include <bcm2835.h>
+#endif /* USE_BCMLIB */
+#if defined(USE_LGPIO)
+#include <lgpio.h>
+#endif /* USE_LGPIO */
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -34,6 +39,7 @@
   #define NULL 0
 #endif
 
+#if defined(USE_BCMLIB)
 #ifndef OUTPUT
   #define OUTPUT BCM2835_GPIO_FSEL_OUTP
 #endif
@@ -41,9 +47,48 @@
 #ifndef INPUT
   #define INPUT BCM2835_GPIO_FSEL_INPT
 #endif
+#endif /* USE_BCMLIB */
+
+#if defined(USE_LGPIO)
+#ifndef INPUT
+  #define INPUT  (0)
+#endif
+
+#ifndef OUTPUT
+  #define OUTPUT (1)
+#endif
+
+#ifndef HIGH
+  #define HIGH   LG_HIGH
+#endif
+
+#ifndef LOW
+  #define LOW    LG_LOW
+#endif
+
+#ifndef LSBFIRST
+  #define LSBFIRST  0
+#endif
+
+#ifndef INPUT_PULLUP
+  #define INPUT_PULLUP LG_SET_PULL_UP
+#endif
+#endif /* USE_LGPIO */
+
+#ifndef MSBFIRST
+  #define MSBFIRST  1
+#endif
+
+#ifndef SPI_MODE0
+  #define SPI_MODE0 0
+#endif
 
 #ifndef NOT_A_PIN
   #define NOT_A_PIN 0xFF
+#endif
+
+#ifndef NOT_AN_INTERRUPT
+  #define NOT_AN_INTERRUPT 0xFF
 #endif
 
 #ifndef LED_BUILTIN
@@ -53,17 +98,39 @@
 // We don't have IRQ on Raspberry PI
 #define interrupts()   {}
 #define noInterrupts() {}
-#define digitalPinToInterrupt(p)             (p)
-#define attachInterrupt(irq, userFunc, mode) {}
-#define detachInterrupt(irq)                 {}
+#define digitalPinToInterrupt(p)             (NOT_AN_INTERRUPT)
+static inline void attachInterrupt(uint32_t irq, void (*cb)(void), uint32_t mode) {}
+static inline void detachInterrupt(uint32_t irq) {}
 
-#define CHANGE 3
+#define CHANGE  3
 #define FALLING 1
-#define RISING 2
+#define RISING  2
 
 // Delay macros
+#if defined(USE_BCMLIB)
 #define delay(x) bcm2835_delay(x)
 #define delayMicroseconds(m) bcm2835_delayMicroseconds(m)
+#endif /* USE_BCMLIB */
+
+#if defined(USE_LGPIO)
+static inline void delay(unsigned long ms) {
+  if(ms == 0) {
+    sched_yield();
+    return;
+  }
+
+  lguSleep(ms / 1000.0);
+}
+
+static inline void delayMicroseconds(unsigned long us) {
+  if(us == 0) {
+    sched_yield();
+    return;
+  }
+
+  lguSleep(us / 1000000.0);
+}
+#endif
 
 #include <pthread.h>
 #define yield() pthread_yield()
@@ -89,6 +156,10 @@
 #define strlen_P strlen
 #endif
 
+#ifndef strcat_P
+#define strcat_P strcat
+#endif
+
 // F() Macro
 #define F(s)     (s)
 #define PSTR(s)  (s)
@@ -97,6 +168,7 @@
 #define constrain(amt,low,high) ((amt)<(low)?(low):((amt)>(high)?(high):(amt)))
 #define pgm_read_byte(addr) (*(const unsigned char *)(addr))
 #define pgm_read_byte_near(addr) pgm_read_byte(addr)
+#define pgm_read_dword(addr) (*(const unsigned long *)(addr))
 #define pgm_read_float(addr) (*(const float *)(addr))
 #define pgm_read_ptr(addr) (*(void * const *)(addr))
 
@@ -117,7 +189,9 @@ void randomSeed(unsigned long);
 
 typedef unsigned char byte;
 typedef bool boolean;
+#if 0
 typedef in_addr_t IPAddress;
+#endif
 
 char *dtostrf(double val, signed char width, unsigned char prec, char *sout);
 
@@ -133,18 +207,20 @@ inline boolean isPrintable(int c){
 
 #ifdef __cplusplus
 
-class SPISettings 
+#if defined(USE_BCMLIB)
+class SPISettings
 {
   public:
     SPISettings(uint16_t divider, uint8_t bitOrder, uint8_t dataMode) {
         init(divider, bitOrder, dataMode);
     }
+
     SPISettings() {
         init(BCM2835_SPI_CLOCK_DIVIDER_256, BCM2835_SPI_BIT_ORDER_MSBFIRST, BCM2835_SPI_MODE0);
     }
   private:
     void init(uint16_t divider, uint8_t bitOrder, uint8_t dataMode) {
-      this->divider  = divider ; 
+      this->divider  = divider ;
       this->bitOrder = bitOrder;
       this->dataMode = dataMode;
     }
@@ -179,10 +255,100 @@ class TwoWire {
     void setClock(uint32_t);
     void beginTransmission(uint8_t);
     uint8_t endTransmission(void);
+    uint8_t requestFrom(uint8_t, uint8_t);
+    int read(void);
     size_t write(uint8_t);
+    size_t write(const uint8_t *, size_t);
 };
 
 extern TwoWire Wire;
+#endif /* USE_BCMLIB */
+
+#if defined(USE_LGPIO)
+extern bool lgpio_init();
+extern void lgpio_fini();
+
+extern void tone(uint32_t, unsigned int, unsigned long);
+extern void noTone(uint32_t);
+
+class SPISettings
+{
+  public:
+    SPISettings(uint32_t Speed, uint8_t bitOrder, uint8_t dataMode) {
+        init(Speed, bitOrder, dataMode);
+    }
+
+  private:
+    void init(uint32_t Speed, uint8_t bitOrder, uint8_t dataMode) {
+      this->Speed    = Speed   ;
+      this->bitOrder = bitOrder;
+      this->dataMode = dataMode;
+    }
+
+    uint32_t Speed    ;
+    uint8_t  bitOrder ;
+    uint8_t  dataMode ;
+  friend class SPIClass;
+};
+
+class SPIClass {
+  public:
+    SPIClass(uint8_t spiChannel, uint32_t spiSpeed = 2000000, uint8_t spiDevice = 0)
+      :
+      _spiDevice(spiDevice),
+      _spiChannel(spiChannel),
+      _spiSpeed(spiSpeed) {
+    }
+
+    void transfer(uint8_t* out, size_t len, uint8_t* in) {
+      int result = lgSpiXfer(_spiHandle, (char *)out, (char*)in, len);
+      if(result < 0) {
+        fprintf(stderr, "Could not perform SPI transfer: %s\n", lguErrorText(result));
+      }
+    }
+
+    byte transfer(byte _data) {
+      uint8_t out = _data;
+      size_t len = 1;
+      uint8_t in;
+
+      int result = lgSpiXfer(_spiHandle, (char *) &out, (char*) &in, len);
+      if (result < 0) {
+        fprintf(stderr, "Could not perform SPI transfer: %s\n", lguErrorText(result));
+        return 0;
+      } else {
+        return in;
+      }
+    }
+
+    void begin() {
+      // now the SPI
+      if(_spiHandle < 0) {
+        if((_spiHandle = lgSpiOpen(_spiDevice, _spiChannel, _spiSpeed, 0)) < 0) {
+          fprintf(stderr, "Could not open SPI handle on 0: %s\n", lguErrorText(_spiHandle));
+        }
+      }
+    }
+
+    void end() {
+      // stop the SPI
+      if(_spiHandle >= 0) {
+        lgSpiClose(_spiHandle);
+        _spiHandle = -1;
+      }
+    }
+
+    void beginTransaction(SPISettings settings) {}
+    void endTransaction() {}
+
+  private:
+    // the HAL can contain any additional private members
+    const unsigned int _spiSpeed;
+    const uint8_t _spiDevice;
+    const uint8_t _spiChannel;
+    int _spiHandle = -1;
+};
+#endif /* USE_LGPIO */
 
 #if defined(USE_SPI1)
 extern SPIClass SPI1;
@@ -219,6 +385,8 @@ class SerialSimulator {
     static size_t print(char ch);
     static size_t println(char ch);
     static size_t println(int8_t n);
+    static size_t print(float f);
+    static size_t println(float f);
     static size_t print(unsigned char ch, int base = DEC);
     static size_t println(unsigned char ch, int base = DEC);
     static size_t write(char ch);
@@ -241,13 +409,13 @@ void 		printConfig(const uint8_t led) ;
 void 		printKey(const char * name, const uint8_t * key, uint8_t len, bool lsb); 
 void 		printKeys() ;
 bool 		getDevEuiFromMac(uint8_t *);
-char * 	getSystemTime(char * time_buff, int len);
+char * 		getSystemTime(char * time_buff, int len);
 void 		pinMode(unsigned char, unsigned char);
 void 		digitalWrite(unsigned char, unsigned char);
-unsigned char digitalRead(unsigned char) ;
-void          initialiseEpoch();
-unsigned int  millis();
-unsigned int  micros();
+unsigned char	digitalRead(unsigned char) ;
+void		initialiseEpoch();
+unsigned int 	millis();
+unsigned int 	micros();
 
 #ifdef __cplusplus
 }
@@ -255,4 +423,3 @@ unsigned int  micros();
 
 #endif // RASPI_h
 #endif // RASPBERRY_PI
-

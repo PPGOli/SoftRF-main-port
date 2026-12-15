@@ -1,6 +1,6 @@
 /*
  * LEDHelper.cpp
- * Copyright (C) 2016-2021 Linar Yusupov
+ * Copyright (C) 2016-2026 Linar Yusupov
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -17,24 +17,20 @@
  */
 
 #include "../system/SoC.h"
-#include "../system/Time.h"
 
 #include <TimeLib.h>
 
 #include "LED.h"
 #include "Battery.h"
-#include "Settings.h"
-#include "Buzzer.h"
 #include "../TrafficHelper.h"
-#include "../Wind.h"
 
+extern uint32_t tx_packets_counter, rx_packets_counter;
 static uint32_t prev_tx_packets_counter = 0;
 static uint32_t prev_rx_packets_counter = 0;
 
-static int status_LED    = SOC_UNUSED_PIN;
-static uint8_t red_LED   = SOC_UNUSED_PIN;
-static uint8_t green_LED = SOC_UNUSED_PIN;
-static uint8_t blue_LED  = SOC_UNUSED_PIN;
+#define isTimeToToggle() (millis() - status_LED_TimeMarker > 300)
+static int status_LED = SOC_UNUSED_PIN;
+static unsigned long status_LED_TimeMarker = 0;
 
 // IMPORTANT: To reduce NeoPixel burnout risk, add 1000 uF capacitor across
 // pixel power leads, add 300 - 500 Ohm resistor on first pixel's data input
@@ -42,12 +38,6 @@ static uint8_t blue_LED  = SOC_UNUSED_PIN;
 // on a live circuit...if you must, connect GND first.
 
 void LED_setup() {
-
-#if defined(ESP32)
-  if (hw_info.model == SOFTRF_MODEL_PRIME_MK2)
-      if (ESP32_pin_reserved(SOC_GPIO_PIN_STATUS, false, "Status LED")) return;
-#endif
-
 #if !defined(EXCLUDE_LED_RING)
   if (SOC_GPIO_PIN_LED != SOC_UNUSED_PIN && settings->pointer != LED_OFF) {
     uni_begin();
@@ -55,27 +45,15 @@ void LED_setup() {
   }
 #endif /* EXCLUDE_LED_RING */
 
+#if !defined(EXCLUDE_STATUS_LED)
   status_LED = SOC_GPIO_PIN_STATUS;
 
   if (status_LED != SOC_UNUSED_PIN) {
     pinMode(status_LED, OUTPUT);
     /* Indicate positive power supply */
-#if defined(ESP32)
-    digitalWrite(status_LED, ((hw_info.revision < 8)? HIGH : LOW));
-#else
     digitalWrite(status_LED, LED_STATE_ON);
-#endif
   }
-
-#if defined(ARDUINO_ARCH_NRF52)
-  if (hw_info.model == SOFTRF_MODEL_BADGE) {   // T-Echo
-      red_LED   = SOC_GPIO_LED_TECHO_LED_RED;  // pins depend on hw_info.revision
-      green_LED = SOC_GPIO_LED_TECHO_LED_GREEN;
-      //blue_LED  = SOC_GPIO_LED_TECHO_LED_BLUE;
-  }
-  if (green_LED != SOC_UNUSED_PIN)
-    pinMode(green_LED, OUTPUT);
-#endif
+#endif /* EXCLUDE_STATUS_LED */
 }
 
 #if !defined(EXCLUDE_LED_RING)
@@ -188,7 +166,7 @@ void LED_DisplayTraffic() {
 
     for (int i=0; i < MAX_TRACKING_OBJECTS; i++) {
 
-      if (Container[i].addr && (OurTime - Container[i].timestamp) <= LED_EXPIRATION_TIME) {
+      if (Container[i].addr && (now() - Container[i].timestamp) <= LED_EXPIRATION_TIME) {
 
         bearing  = (int) Container[i].bearing;
         distance = (int) Container[i].distance;
@@ -224,223 +202,19 @@ void LED_DisplayTraffic() {
 }
 
 void LED_loop() {
-
-#if defined(ESP32)
-  if (hw_info.model == SOFTRF_MODEL_PRIME_MK2) {
-    if (hw_info.revision >= 8)
-      return;    // blue LED is handled in ESP32_loop() via PMU
-    if (settings->gnss_pins == EXT_GNSS_15_14)
-      return;    // pin 14 is connected to the LED on the v0.7
-    if (settings->volume != BUZZER_OFF)
-      return;
+#if !defined(EXCLUDE_STATUS_LED)
+  if (status_LED != SOC_UNUSED_PIN) {
     if (Battery_voltage() > Battery_threshold() ) {
-        /* Indicate positive power supply */
-        if (digitalRead(status_LED) != LED_STATE_ON)
-            digitalWrite(status_LED, LED_STATE_ON);
+      /* Indicate positive power supply */
+      if (digitalRead(status_LED) != LED_STATE_ON) {
+        digitalWrite(status_LED, LED_STATE_ON);
+      }
     } else {
-        digitalWrite(status_LED, (millis() & 0x0200)? HIGH : LOW);
+      if (isTimeToToggle()) {
+        digitalWrite(status_LED, !digitalRead(status_LED) ? HIGH : LOW);  // toggle state
+        status_LED_TimeMarker = millis();
+      }
     }
   }
-
-#else  // nRF52
-  if (status_LED == SOC_UNUSED_PIN)
-      return;
-
-  if (USBMSC_flag) {
-      //uint8_t USBMSC_LED = SOC_GPIO_LED_USBMSC;   // red LED in all models
-      //if (USBMSC_LED != SOC_UNUSED_PIN)
-      //    digitalWrite(USBMSC_LED, LED_STATE_ON);
-      // - was turned on in nRF52_msc_write_cb()
-      // - let it stay on until USBMSC is done
-      //if (hw_info.model == SOFTRF_MODEL_CARD)            // T1000E
-      //    digitalWrite(SOC_GPIO_LED_T1000_GREEN, LOW);   // off
-      // - let green & red LEDs both operate, even though co-located on T1000E & M3 & T-Echo
-      return;
-  }
-
-  if (hw_info.model == SOFTRF_MODEL_BADGE) {   // T-Echo
-#if 1
-      // use status_LED = green if Bluetooth not connected, blue if connected?
-      //    - lack a way to query whether connected?
-      // so only use status_LED = green
-      if (status_LED == red_LED) {        // from booting
-          digitalWrite(red_LED, HIGH);    // turn it off
-          status_LED = green_LED;         // post-booting
-      }
-      if (Battery_voltage() <= Battery_threshold() ) {
-          // make the LED blink slowly if battery is low
-          digitalWrite(status_LED, (millis() & 0x0200)? HIGH : LOW);
-      } else if (! isValidFix()) {
-          // make the LED blink fast if no GPS fix
-          digitalWrite(status_LED, (millis() & 0x080)? HIGH : LOW);
-      } else {
-          digitalWrite(status_LED, LOW);   // LED_STATE_ON = LOW
-      }
-#endif
-#if 0
-      // red LED shows power status, blue or green LED shows GPS fix status
-      // - but it turns out the red is co-located with the blue & green
-      // - the other red is controlled by the USB power connection?
-      uint8_t power_LED = SOC_GPIO_LED_TECHO_LED_RED;
-      if (Battery_voltage() > Battery_threshold() ) {
-          //digitalWrite(power_LED, LOW);   // LED_STATE_ON = LOW
-          // make the LED light up in short flashes to show power is OK
-          digitalWrite(power_LED, ((millis() & 0x0700) == 0x0700)? LOW : HIGH);
-          // (red will stay on while connected as mass storage device)
-      } else {
-          // make the LED blink slowly if battery is low
-          digitalWrite(power_LED, (millis() & 0x0200)? HIGH : LOW);
-      }
-      uint8_t green_LED = SOC_GPIO_LED_TECHO_LED_GREEN;  // pins depend on hw_info.revision
-      uint8_t blue_LED  = SOC_GPIO_LED_TECHO_LED_BLUE;
-      if (isValidFix()) {
-          digitalWrite(blue_LED, LOW);   // LED_STATE_ON = LOW
-          digitalWrite(green_LED, HIGH);
-      } else {
-          // make the LED blink fast if no GPS fix
-          digitalWrite(green_LED, (millis() & 0x080)? HIGH : LOW);
-          digitalWrite(blue_LED, HIGH);
-      }
-#endif
-#if 0
-      // color scheme for RGB LED, same as M3:
-      if (status_LED == red_LED)        // from booting
-          digitalWrite(red_LED, HIGH);  // turn it off
-      // blue if GNSS fix, else green - turn off the other LED
-      if (isValidFix()) {
-          status_LED = blue_LED;
-          digitalWrite(green_LED, HIGH);
-      } else {
-          status_LED = green_LED;
-          digitalWrite(blue_LED, HIGH);
-      }
-      if (Battery_voltage() > Battery_threshold() ) {
-          digitalWrite(status_LED, LOW);
-      } else {
-          // make the LED blink slowly if battery is low
-          digitalWrite(status_LED, (millis() & 0x0200)? HIGH : LOW);
-      }
-#endif
-  }
-
-  if (hw_info.model == SOFTRF_MODEL_HANDHELD) {   // M1
-#if 0
-      status_LED = SOC_GPIO_LED_M1_BLUE;
-      // red during boot, blue later - turn off the red LED
-      digitalWrite(SOC_GPIO_LED_M1_RED, HIGH);   // LED_STATE_ON = LOW
-      if (! isValidFix()) {
-          // make the LED blink fast if no GPS fix
-          digitalWrite(status_LED, (millis() & 0x080)? HIGH : LOW);
-      } else if (Battery_voltage() > Battery_threshold() ) {
-          digitalWrite(status_LED, LOW);   // LED_STATE_ON = LOW
-      } else {
-          // make the LED blink slowly if battery is low
-          digitalWrite(status_LED, (millis() & 0x0200)? HIGH : LOW);
-      }
-#endif
-#if 0
-      status_LED = (isValidFix()? SOC_GPIO_LED_M1_BLUE : SOC_GPIO_LED_M1_RED);
-      // blue if GNSS fix, else red - turn off the other LED
-      if (status_LED == SOC_GPIO_LED_M1_BLUE)
-          digitalWrite(SOC_GPIO_LED_M1_RED, HIGH);   // LED_STATE_ON = LOW
-      else
-          digitalWrite(SOC_GPIO_LED_M1_BLUE, HIGH);
-      if (Battery_voltage() > Battery_threshold() ) {
-          digitalWrite(status_LED, LOW);   // LED_STATE_ON = LOW
-      } else {
-          // make the LED blink slowly if battery is low
-          digitalWrite(status_LED, (millis() & 0x0200)? HIGH : LOW);
-      }
-#endif
-#if 1
-      // separate red LED shows power status
-      // blue LED within red/blue combo LED shows GPS fix status
-      // (red will light during booting and while mass storage device is accessed)
-      if (Battery_voltage() > Battery_threshold() ) {
-          //digitalWrite(SOC_GPIO_LED_M1_RED_PWR, HIGH);
-          // make the LED light up in short flashes to show power is OK
-          //digitalWrite(SOC_GPIO_LED_M1_RED_PWR, ((millis() & 0x0700) == 0x0700)? HIGH : LOW);
-          // or just leave it off, as the other LED shows power is on,
-          // so use the separate LED to show that external power is connected:
-          digitalWrite(SOC_GPIO_LED_M1_RED_PWR, digitalRead(SOC_GPIO_PIN_M1_VUSB_SEN)? HIGH : LOW);
-      } else {
-          // make the LED blink slowly if battery is low
-          digitalWrite(SOC_GPIO_LED_M1_RED_PWR, (millis() & 0x0200)? HIGH : LOW);
-      }
-      if (isValidFix()) {
-          digitalWrite(SOC_GPIO_LED_M1_BLUE, LOW);   // LED_STATE_ON = LOW
-      } else {
-          // make the LED blink fast if no GPS fix
-          digitalWrite(SOC_GPIO_LED_M1_BLUE, (millis() & 0x080)? HIGH : LOW);
-      }
-#endif
-  }
-
-  if (hw_info.model == SOFTRF_MODEL_POCKET) {   // M3
-      if (status_LED == SOC_GPIO_LED_M3_RED)        // from booting
-          digitalWrite(SOC_GPIO_LED_M3_RED, HIGH);  // turn it off
-      // blue if GNSS fix, else green - turn off the other LED
-      uint8_t green_LED = SOC_GPIO_LED_M3_GREEN;
-      uint8_t blue_LED  = SOC_GPIO_LED_M3_BLUE;
-      if (isValidFix()) {
-          status_LED = blue_LED;
-          digitalWrite(green_LED, HIGH);   // LED_STATE_ON = LOW
-      } else {
-          status_LED = green_LED;
-          digitalWrite(blue_LED, HIGH);
-      }
-      if (ground_status >= GROUND_STATUS_NEED_MED && isValidFix()) {
-          // blink red
-          digitalWrite(status_LED, HIGH);
-          if (millis() & 0x0500)
-              digitalWrite(SOC_GPIO_LED_M3_RED, HIGH);   // pause between
-          else
-              digitalWrite(SOC_GPIO_LED_M3_RED, LOW);    // two blinks
-      } else if (ground_status == GROUND_STATUS_COUNTDOWN) {
-          // during countdown alternate status LED with red
-          if (millis() & 0x0200){
-              digitalWrite(status_LED, HIGH);
-              digitalWrite(SOC_GPIO_LED_M3_RED, LOW);
-          } else {
-              digitalWrite(status_LED, LOW);
-              digitalWrite(SOC_GPIO_LED_M3_RED, HIGH);
-          }
-      } else if (Battery_voltage() > Battery_threshold() ) {
-          digitalWrite(status_LED, LOW);
-      } else {
-          // make the LED blink slowly if battery is low
-          digitalWrite(status_LED, (millis() & 0x0200)? HIGH : LOW);
-      }
-  }
-
-  if (hw_info.model == SOFTRF_MODEL_CARD) {       // T1000E
-      status_LED = SOC_GPIO_LED_T1000_GREEN;      // was red during boot
-      digitalWrite(SOC_GPIO_LED_T1000_RED, LOW);  // switch to green, turn red off
-      if (ground_status >= GROUND_STATUS_NEED_MED && isValidFix()) {
-          // blink red
-          digitalWrite(SOC_GPIO_LED_T1000_GREEN, LOW);
-          if (millis() & 0x0500)
-              digitalWrite(SOC_GPIO_LED_T1000_RED, LOW);    // pause between
-          else
-              digitalWrite(SOC_GPIO_LED_T1000_RED, HIGH);   // two blinks
-      } else if (ground_status == GROUND_STATUS_COUNTDOWN) {
-          // during countdown alternate green with red
-          if (millis() & 0x0200){
-              digitalWrite(SOC_GPIO_LED_T1000_GREEN, HIGH);
-              digitalWrite(SOC_GPIO_LED_T1000_RED,   LOW);
-          } else {
-              digitalWrite(SOC_GPIO_LED_T1000_GREEN, LOW);
-              digitalWrite(SOC_GPIO_LED_T1000_RED,   HIGH);
-          }
-      } else if (Battery_voltage() <= Battery_threshold() ) {
-          // make the LED blink slowly if battery is low
-          digitalWrite(SOC_GPIO_LED_T1000_GREEN, (millis() & 0x0200)? HIGH : LOW);
-      } else if (! isValidFix()) {
-          // make the LED blink fast if no GPS fix
-          digitalWrite(SOC_GPIO_LED_T1000_GREEN, (millis() & 0x080)? HIGH : LOW);
-      } else {
-          digitalWrite(SOC_GPIO_LED_T1000_GREEN, HIGH);   // LED_STATE_ON = HIGH
-      }
-  }
-#endif
+#endif /* EXCLUDE_STATUS_LED */
 }

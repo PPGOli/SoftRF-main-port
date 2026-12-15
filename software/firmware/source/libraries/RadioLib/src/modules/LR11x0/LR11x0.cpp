@@ -8,6 +8,7 @@
 LR11x0::LR11x0(Module* mod) : LRxxxx(mod) {
   this->freqStep = RADIOLIB_LR11X0_FREQUENCY_STEP_SIZE;
   this->maxPacketLength = RADIOLIB_LR11X0_MAX_PACKET_LENGTH;
+  this->implicitLen = RADIOLIB_LR11X0_MAX_PACKET_LENGTH;
   this->irqMap[RADIOLIB_IRQ_TX_DONE] = RADIOLIB_LR11X0_IRQ_TX_DONE;
   this->irqMap[RADIOLIB_IRQ_RX_DONE] = RADIOLIB_LR11X0_IRQ_RX_DONE;
   this->irqMap[RADIOLIB_IRQ_PREAMBLE_DETECTED] = RADIOLIB_LR11X0_IRQ_PREAMBLE_DETECTED;
@@ -20,10 +21,9 @@ LR11x0::LR11x0(Module* mod) : LRxxxx(mod) {
   this->irqMap[RADIOLIB_IRQ_TIMEOUT] = RADIOLIB_LR11X0_IRQ_TIMEOUT;
 }
 
-int16_t LR11x0::begin(float bw, uint8_t sf, uint8_t cr, uint8_t syncWord, uint16_t preambleLength, float tcxoVoltage, bool high, bool fast) {
+int16_t LR11x0::begin(float bw, uint8_t sf, uint8_t cr, uint8_t syncWord, uint16_t preambleLength, bool high) {
   // set module properties and perform initial setup
-  // mb: added "fast" option to skip module setup
-  int16_t state = this->modSetup(tcxoVoltage, RADIOLIB_LR11X0_PACKET_TYPE_LORA, fast);
+  int16_t state = this->modSetup(RADIOLIB_LR11X0_PACKET_TYPE_LORA);
   RADIOLIB_ASSERT(state);
 
   // configure publicly accessible settings
@@ -49,19 +49,15 @@ int16_t LR11x0::begin(float bw, uint8_t sf, uint8_t cr, uint8_t syncWord, uint16
   state = invertIQ(false);
   RADIOLIB_ASSERT(state);
 
-  if (! fast) {   // mb:
   state = setRegulatorLDO();
   RADIOLIB_ASSERT(state);
-  }
 
   return(RADIOLIB_ERR_NONE);
 }
 
-int16_t LR11x0::beginGFSK(float br, float freqDev, float rxBw, uint16_t preambleLength, float tcxoVoltage, bool fast) {
-
+int16_t LR11x0::beginGFSK(float br, float freqDev, float rxBw, uint16_t preambleLength) {
   // set module properties and perform initial setup
-  // mb: added "fast" option to skip module setup
-  int16_t state = this->modSetup(tcxoVoltage, RADIOLIB_LR11X0_PACKET_TYPE_GFSK, fast);
+  int16_t state = this->modSetup(RADIOLIB_LR11X0_PACKET_TYPE_GFSK);
   RADIOLIB_ASSERT(state);
 
   // configure publicly accessible settings
@@ -78,42 +74,31 @@ int16_t LR11x0::beginGFSK(float br, float freqDev, float rxBw, uint16_t preamble
   RADIOLIB_ASSERT(state);
 
   // set publicly accessible settings that are not a part of begin method
-
-  if (! fast) {   // mb:
   uint8_t sync[] = { 0x12, 0xAD };
   state = setSyncWord(sync, 2);
   RADIOLIB_ASSERT(state);
-  }
 
   state = setDataShaping(RADIOLIB_SHAPING_NONE);
   RADIOLIB_ASSERT(state);
 
-  if (! fast) {   // mb:
   state = setEncoding(RADIOLIB_ENCODING_NRZ);
   RADIOLIB_ASSERT(state);
-  }
 
-  if (! fast) {   // mb:
   state = variablePacketLengthMode(RADIOLIB_LR11X0_MAX_PACKET_LENGTH);
   RADIOLIB_ASSERT(state);
-  }
 
-  if (! fast) {   // mb:
   state = setCRC(2);
   RADIOLIB_ASSERT(state);
-  }
 
-  if (! fast) {   // mb:
   state = setRegulatorLDO();
   RADIOLIB_ASSERT(state);
-  }
 
   return(RADIOLIB_ERR_NONE);
 }
 
-int16_t LR11x0::beginLRFHSS(uint8_t bw, uint8_t cr, bool narrowGrid, float tcxoVoltage) {
+int16_t LR11x0::beginLRFHSS(uint8_t bw, uint8_t cr, bool narrowGrid) {
   // set module properties and perform initial setup
-  int16_t state = this->modSetup(tcxoVoltage, RADIOLIB_LR11X0_PACKET_TYPE_LR_FHSS);
+  int16_t state = this->modSetup(RADIOLIB_LR11X0_PACKET_TYPE_LR_FHSS);
   RADIOLIB_ASSERT(state);
 
   // set grid spacing
@@ -134,9 +119,9 @@ int16_t LR11x0::beginLRFHSS(uint8_t bw, uint8_t cr, bool narrowGrid, float tcxoV
   return(setModulationParamsLrFhss(RADIOLIB_LRXXXX_LR_FHSS_BIT_RATE_RAW, RADIOLIB_LR11X0_LR_FHSS_SHAPING_GAUSSIAN_BT_1_0));
 }
 
-int16_t LR11x0::beginGNSS(uint8_t constellations, float tcxoVoltage) {
+int16_t LR11x0::beginGNSS(uint8_t constellations) {
   // set module properties and perform initial setup - packet type does not matter
-  int16_t state = this->modSetup(tcxoVoltage, RADIOLIB_LR11X0_PACKET_TYPE_LORA);
+  int16_t state = this->modSetup(RADIOLIB_LR11X0_PACKET_TYPE_LORA);
   RADIOLIB_ASSERT(state);
 
   state = this->clearErrors();
@@ -164,7 +149,7 @@ int16_t LR11x0::beginGNSS(uint8_t constellations, float tcxoVoltage) {
   return(RADIOLIB_ERR_NONE);
 }
 
-int16_t LR11x0::transmit(const uint8_t* data, size_t len, uint8_t addr, uint8_t airtime) {
+int16_t LR11x0::transmit(const uint8_t* data, size_t len, uint8_t addr) {
    // set mode to standby
   int16_t state = standby();
   RADIOLIB_ASSERT(state);
@@ -189,33 +174,30 @@ int16_t LR11x0::transmit(const uint8_t* data, size_t len, uint8_t addr, uint8_t 
   uint8_t modem = RADIOLIB_LR11X0_PACKET_TYPE_NONE;
   state = getPacketType(&modem);
   RADIOLIB_ASSERT(state);
-
-  // calculate timeout in ms (5ms + 500 % of expected time-on-air)
-  RadioLibTime_t timeout = airtime * 1000;
-  if (timeout == 0)
-      timeout = getTimeOnAir(len);   // MB: added option of pre-known air time
+  RadioLibTime_t timeout = getTimeOnAir(len);
   if(modem == RADIOLIB_LR11X0_PACKET_TYPE_LORA) {
     // calculate timeout (150% of expected time-on-air)
-    //timeout = (timeout * 3) / 2;
-    timeout = (timeout * 3) / 2000;   // mb: use millis() rather than micros() for consistency
+    timeout = (timeout * 3) / 2;
+
   } else if((modem == RADIOLIB_LR11X0_PACKET_TYPE_GFSK) || (modem == RADIOLIB_LR11X0_PACKET_TYPE_LR_FHSS)) {
     // calculate timeout (500% of expected time-on-air)
-    //timeout = timeout * 5;
-    timeout = (timeout >> 8);   // mb: close enough to (* 5 / 1000)
+    timeout = timeout * 5;
+
   } else {
     return(RADIOLIB_ERR_UNKNOWN);
   }
-  //RADIOLIB_DEBUG_BASIC_PRINTLN("Timeout in %lu us", timeout);  // mb:
+
+  RADIOLIB_DEBUG_BASIC_PRINTLN("Timeout in %lu us", timeout);
 
   // start transmission
   state = startTransmit(data, len, addr);
   RADIOLIB_ASSERT(state);
 
   // wait for packet transmission or timeout
-  RadioLibTime_t start = this->mod->hal->millis();
+  RadioLibTime_t start = this->mod->hal->micros();
   while(!this->mod->hal->digitalRead(this->mod->getIrq())) {
     this->mod->hal->yield();
-    if(this->mod->hal->millis() - start > timeout) {
+    if(this->mod->hal->micros() - start > timeout) {
       finishTransmit();
       return(RADIOLIB_ERR_TX_TIMEOUT);
     }
@@ -224,7 +206,7 @@ int16_t LR11x0::transmit(const uint8_t* data, size_t len, uint8_t addr, uint8_t 
   return(finishTransmit());
 }
 
-int16_t LR11x0::receive(uint8_t* data, size_t len, RadioLibTime_t timeout, uint8_t airtime) {
+int16_t LR11x0::receive(uint8_t* data, size_t len, RadioLibTime_t timeout) {
   // set mode to standby
   int16_t state = standby();
   RADIOLIB_ASSERT(state);
@@ -237,28 +219,25 @@ int16_t LR11x0::receive(uint8_t* data, size_t len, RadioLibTime_t timeout, uint8
     state = getPacketType(&modem);
     RADIOLIB_ASSERT(state);
     if((modem == RADIOLIB_LR11X0_PACKET_TYPE_LORA) || (modem == RADIOLIB_LR11X0_PACKET_TYPE_GFSK)) {
-        // calculate timeout (500 % of expected time-one-air)
-        if (airtime != 0) {   // MB: added option of pre-known air time
-          timeoutInternal = (airtime * 5);
-        } else {
-          size_t maxLen = len;
-          if(len == 0) { maxLen = RADIOLIB_LR11X0_MAX_PACKET_LENGTH; }
-          //timeoutInternal = (getTimeOnAir(maxLen) * 5) / 1000;
-          timeoutInternal = (getTimeOnAir(maxLen) >> 8);   // mb:
-        }
+      // calculate timeout (500 % of expected time-one-air)
+      size_t maxLen = len;
+      if(len == 0) { maxLen = RADIOLIB_LR11X0_MAX_PACKET_LENGTH; }
+      timeoutInternal = (getTimeOnAir(maxLen) * 5) / 1000;
+    
     } else if(modem == RADIOLIB_LR11X0_PACKET_TYPE_LR_FHSS) {
       // this modem cannot receive
       return(RADIOLIB_ERR_WRONG_MODEM);
+
     } else {
       return(RADIOLIB_ERR_UNKNOWN);
+    
     }
   }
 
   RADIOLIB_DEBUG_BASIC_PRINTLN("Timeout in %lu ms", timeoutInternal);
 
   // start reception
-  //uint32_t timeoutValue = (uint32_t)(((float)timeoutInternal * 1000.0f) / 30.52f);
-  uint32_t timeoutValue = (uint32_t)(((float)timeoutInternal * (1000.0f / 30.52f)));   // mb:
+  uint32_t timeoutValue = (uint32_t)(((float)timeoutInternal * 1000.0f) / 30.52f);
   state = startReceive(timeoutValue);
   RADIOLIB_ASSERT(state);
 
@@ -293,7 +272,7 @@ int16_t LR11x0::receive(uint8_t* data, size_t len, RadioLibTime_t timeout, uint8
 
 int16_t LR11x0::transmitDirect(uint32_t frf) {
   // set RF switch (if present)
-  this->mod->setRfSwitchState(Module::MODE_TX);
+  this->mod->setRfSwitchState(this->txMode);
 
   // user requested to start transmitting immediately (required for RTTY)
   int16_t state = RADIOLIB_ERR_NONE;
@@ -403,6 +382,62 @@ int16_t LR11x0::startReceive() {
   return(this->startReceive(RADIOLIB_LR11X0_RX_TIMEOUT_INF, RADIOLIB_IRQ_RX_DEFAULT_FLAGS, RADIOLIB_IRQ_RX_DEFAULT_MASK, 0));
 }
 
+int16_t LR11x0::startReceiveDutyCycle(uint32_t rxPeriod, uint32_t sleepPeriod, RadioLibIrqFlags_t irqFlags, RadioLibIrqFlags_t irqMask) {
+  // datasheet claims time to go to sleep is ~500us, same to wake up, compensate for that with 1 ms + TCXO delay
+  uint32_t transitionTime = this->tcxoDelay + 1000;
+  sleepPeriod -= transitionTime;
+
+  // divide by 30.517 microseconds (RTC period, 1/32.768 kHz)
+  uint32_t rxPeriodRaw = (rxPeriod * 32768UL) / 1000000UL;
+  uint32_t sleepPeriodRaw = (sleepPeriod * 32768UL) / 1000000UL;
+
+  // check 24 bit limit and zero value (likely not intended)
+  if((rxPeriodRaw & 0xFF000000) || (rxPeriodRaw == 0)) {
+    return(RADIOLIB_ERR_INVALID_RX_PERIOD);
+  }
+
+  // this check of the high byte also catches underflow when we subtracted transitionTime
+  if((sleepPeriodRaw & 0xFF000000) || (sleepPeriodRaw == 0)) {
+    return(RADIOLIB_ERR_INVALID_SLEEP_PERIOD);
+  }
+
+  // set up Rx mode
+  RadioModeConfig_t cfg = {
+    .receive = {
+      .timeout = RADIOLIB_LR11X0_RX_TIMEOUT_INF,
+      .irqFlags = irqFlags,
+      .irqMask = irqMask,
+      .len = 0,
+    }
+  };
+  int16_t state = this->stageMode(RADIOLIB_RADIO_MODE_RX, &cfg);
+  RADIOLIB_ASSERT(state);
+
+  return(this->setRxDutyCycle(rxPeriodRaw, sleepPeriodRaw, RADIOLIB_LR11X0_RX_DUTY_CYCLE_MODE_RX));
+}
+
+int16_t LR11x0::startReceiveDutyCycleAuto(uint16_t senderPreambleLength, uint16_t minSymbols, RadioLibIrqFlags_t irqFlags, RadioLibIrqFlags_t irqMask) {
+  // calculate the sleep and wake periods
+  uint32_t wakePeriod = 0;
+  uint32_t sleepPeriod = 0;
+  DataRate_t dr = {
+    .lora = {
+      .spreadingFactor = this->spreadingFactor,
+      .bandwidth = this->bandwidthKhz,
+      .codingRate = this->codingRate,
+    }
+  };
+  int16_t state = calculateRxDutyCycle(senderPreambleLength, this->preambleLengthLoRa, minSymbols, &dr, &wakePeriod, &sleepPeriod);
+  RADIOLIB_ASSERT(state);
+
+  // If our sleep period is shorter than our transition time, just use the standard startReceive
+  if(sleepPeriod < this->tcxoDelay + 1016) {
+    return(startReceive(RADIOLIB_LR11X0_RX_TIMEOUT_INF, irqFlags, irqMask));
+  }
+
+  return(startReceiveDutyCycle(wakePeriod, sleepPeriod, irqFlags, irqMask));
+}
+
 int16_t LR11x0::readData(uint8_t* data, size_t len) {
   // check active modem
   int16_t state = RADIOLIB_ERR_NONE;
@@ -426,7 +461,6 @@ int16_t LR11x0::readData(uint8_t* data, size_t len) {
   // the offset is needed since LR11x0 seems to move the buffer base by 4 bytes on every packet
   uint8_t offset = 0;
   size_t length = getPacketLength(true, &offset);
-
   if((len != 0) && (len < length)) {
     // user requested less data than we got, only return what was requested
     length = len;
@@ -442,10 +476,6 @@ int16_t LR11x0::readData(uint8_t* data, size_t len) {
 
   // clear interrupt flags
   state = clearIrqState(RADIOLIB_LR11X0_IRQ_ALL);
-
-  // MB: abort if nothing was received
-  if (length == 0)
-    return RADIOLIB_ERR_PACKET_TOO_SHORT;
 
   // check if CRC failed - this is done after reading data to give user the option to keep them
   RADIOLIB_ASSERT(crcState);
@@ -477,7 +507,7 @@ int16_t LR11x0::startChannelScan() {
   return(this->startChannelScan(cfg));
 }
 
-int16_t LR11x0::startChannelScan(const ChannelScanConfig_t &config) {
+int16_t LR11x0::startChannelScan(const ChannelScanConfig_t &cfg) {
   // check active modem
   int16_t state = RADIOLIB_ERR_NONE;
   uint8_t modem = RADIOLIB_LR11X0_PACKET_TYPE_NONE;
@@ -495,7 +525,7 @@ int16_t LR11x0::startChannelScan(const ChannelScanConfig_t &config) {
   this->mod->setRfSwitchState(Module::MODE_RX);
 
   // set DIO pin mapping
-  uint16_t irqFlags = (config.cad.irqFlags == RADIOLIB_IRQ_NOT_SUPPORTED) ? RADIOLIB_LR11X0_IRQ_CAD_DETECTED | RADIOLIB_LR11X0_IRQ_CAD_DONE : config.cad.irqFlags;
+  uint16_t irqFlags = (cfg.cad.irqFlags == RADIOLIB_IRQ_NOT_SUPPORTED) ? RADIOLIB_LR11X0_IRQ_CAD_DETECTED | RADIOLIB_LR11X0_IRQ_CAD_DONE : cfg.cad.irqFlags;
   state = setDioIrqParams(getIrqMapped(irqFlags), getIrqMapped(irqFlags));
   RADIOLIB_ASSERT(state);
 
@@ -504,7 +534,7 @@ int16_t LR11x0::startChannelScan(const ChannelScanConfig_t &config) {
   RADIOLIB_ASSERT(state);
 
   // set mode to CAD
-  return(startCad(config.cad.symNum, config.cad.detPeak, config.cad.detMin, config.cad.exitMode, config.cad.timeout));
+  return(startCad(cfg.cad.symNum, cfg.cad.detPeak, cfg.cad.detMin, cfg.cad.exitMode, cfg.cad.timeout));
 }
 
 int16_t LR11x0::getChannelScanResult() {
@@ -556,8 +586,7 @@ int16_t LR11x0::setBandwidth(float bw, bool high) {
     RADIOLIB_CHECK_RANGE(bw, 0.0f, 510.0f, RADIOLIB_ERR_INVALID_BANDWIDTH);
     
     // check allowed bandwidth values
-    //uint8_t bw_div2 = bw / 2 + 0.01f;
-    uint8_t bw_div2 = bw * 0.5f + 0.01f;  // mb:
+    uint8_t bw_div2 = bw / 2 + 0.01f;
     switch (bw_div2)  {
       case 31: // 62.5:
         this->bandwidth = RADIOLIB_LR11X0_LORA_BW_62_5;
@@ -592,9 +621,11 @@ int16_t LR11x0::setSpreadingFactor(uint8_t sf, bool legacy) {
 
   RADIOLIB_CHECK_RANGE(sf, 5, 12, RADIOLIB_ERR_INVALID_SPREADING_FACTOR);
 
-  // TODO enable SF6 legacy mode
   if(legacy && (sf == 6)) {
-    //this->mod->SPIsetRegValue(RADIOLIB_LR11X0_REG_SF6_SX127X_COMPAT, RADIOLIB_LR11X0_SF6_SX127X, 18, 18);
+    // Enable LR1121 SF6 compatibility with SX127x family
+    // Register 0xF20414: bit18 = 1, bit23 = 0
+    state = this->writeRegMemMask32(RADIOLIB_LR11X0_REG_SF6_SX127X_COMPAT, (0x1UL << 18) | (0x1UL << 23), RADIOLIB_LR11X0_SF6_SX127X);
+    RADIOLIB_ASSERT(state);
   }
 
   // update modulation parameters
@@ -756,7 +787,8 @@ int16_t LR11x0::setSyncWord(uint8_t* syncWord, size_t len) {
   if(type == RADIOLIB_LR11X0_PACKET_TYPE_GFSK) {
     // update sync word length
     this->syncWordLength = len*8;
-    state = setPacketParamsGFSK(this->preambleLengthGFSK, this->preambleDetLength, this->syncWordLength, this->addrComp, this->packetType, RADIOLIB_LR11X0_MAX_PACKET_LENGTH, this->crcTypeGFSK, this->whitening);
+    state = setPacketParamsGFSK(this->preambleLengthGFSK, this->preambleDetLength, this->syncWordLength, this->addrComp, this->packetType, 
+      (this->packetType == RADIOLIB_LR11X0_GFSK_PACKET_LENGTH_FIXED) ? this->implicitLen : RADIOLIB_LR11X0_MAX_PACKET_LENGTH, this->crcTypeGFSK, this->whitening);
     RADIOLIB_ASSERT(state);
 
     // sync word is passed most-significant byte first
@@ -796,7 +828,8 @@ int16_t LR11x0::setNodeAddress(uint8_t nodeAddr) {
 
   // enable address filtering (node only)
   this->addrComp = RADIOLIB_LR11X0_GFSK_ADDR_FILTER_NODE;
-  state = setPacketParamsGFSK(this->preambleLengthGFSK, this->preambleDetLength, this->syncWordLength, this->addrComp, this->packetType, RADIOLIB_LR11X0_MAX_PACKET_LENGTH, this->crcTypeGFSK, this->whitening);
+  state = setPacketParamsGFSK(this->preambleLengthGFSK, this->preambleDetLength, this->syncWordLength, this->addrComp, this->packetType, 
+    (this->packetType == RADIOLIB_LR11X0_GFSK_PACKET_LENGTH_FIXED) ? this->implicitLen : RADIOLIB_LR11X0_MAX_PACKET_LENGTH, this->crcTypeGFSK, this->whitening);
   RADIOLIB_ASSERT(state);
   
   // set node address
@@ -815,7 +848,8 @@ int16_t LR11x0::setBroadcastAddress(uint8_t broadAddr) {
 
   // enable address filtering (node and broadcast)
   this->addrComp = RADIOLIB_LR11X0_GFSK_ADDR_FILTER_NODE_BROADCAST;
-  state = setPacketParamsGFSK(this->preambleLengthGFSK, this->preambleDetLength, this->syncWordLength, this->addrComp, this->packetType, RADIOLIB_LR11X0_MAX_PACKET_LENGTH, this->crcTypeGFSK, this->whitening);
+  state = setPacketParamsGFSK(this->preambleLengthGFSK, this->preambleDetLength, this->syncWordLength, this->addrComp, this->packetType, 
+    (this->packetType == RADIOLIB_LR11X0_GFSK_PACKET_LENGTH_FIXED) ? this->implicitLen : RADIOLIB_LR11X0_MAX_PACKET_LENGTH, this->crcTypeGFSK, this->whitening);
   RADIOLIB_ASSERT(state);
   
   // set node and broadcast address
@@ -833,7 +867,8 @@ int16_t LR11x0::disableAddressFiltering() {
 
   // disable address filtering
   this->addrComp = RADIOLIB_LR11X0_GFSK_ADDR_FILTER_DISABLED;
-  return(setPacketParamsGFSK(this->preambleLengthGFSK, this->preambleDetLength, this->syncWordLength, this->addrComp, this->packetType, RADIOLIB_LR11X0_MAX_PACKET_LENGTH, this->crcTypeGFSK, this->whitening));
+  return(setPacketParamsGFSK(this->preambleLengthGFSK, this->preambleDetLength, this->syncWordLength, this->addrComp, this->packetType, 
+    (this->packetType == RADIOLIB_LR11X0_GFSK_PACKET_LENGTH_FIXED) ? this->implicitLen : RADIOLIB_LR11X0_MAX_PACKET_LENGTH, this->crcTypeGFSK, this->whitening));
 }
 
 int16_t LR11x0::setDataShaping(uint8_t sh) {
@@ -904,7 +939,8 @@ int16_t LR11x0::setWhitening(bool enabled, uint16_t initial) {
     RADIOLIB_ASSERT(state);
   }
 
-  return(setPacketParamsGFSK(this->preambleLengthGFSK, this->preambleDetLength, this->syncWordLength, this->addrComp, this->packetType, RADIOLIB_LR11X0_MAX_PACKET_LENGTH, this->crcTypeGFSK, this->whitening));
+  return(setPacketParamsGFSK(this->preambleLengthGFSK, this->preambleDetLength, this->syncWordLength, this->addrComp, this->packetType, 
+    (this->packetType == RADIOLIB_LR11X0_GFSK_PACKET_LENGTH_FIXED) ? this->implicitLen : RADIOLIB_LR11X0_MAX_PACKET_LENGTH, this->crcTypeGFSK, this->whitening));
 }
 
 int16_t LR11x0::setDataRate(DataRate_t dr, ModemType_t modem) {
@@ -1001,18 +1037,14 @@ int16_t LR11x0::setPreambleLength(size_t preambleLength) {
                               preambleLength >= 16 ? RADIOLIB_LR11X0_GFSK_PREAMBLE_DETECT_16_BITS :
                               preambleLength >   0 ? RADIOLIB_LR11X0_GFSK_PREAMBLE_DETECT_8_BITS :
                               RADIOLIB_LR11X0_GFSK_PREAMBLE_DETECT_DISABLED;
-    return(setPacketParamsGFSK(this->preambleLengthGFSK, this->preambleDetLength, this->syncWordLength, this->addrComp, this->packetType, RADIOLIB_LR11X0_MAX_PACKET_LENGTH, this->crcTypeGFSK, this->whitening));
+    return(setPacketParamsGFSK(this->preambleLengthGFSK, this->preambleDetLength, this->syncWordLength, this->addrComp, this->packetType, 
+      (this->packetType == RADIOLIB_LR11X0_GFSK_PACKET_LENGTH_FIXED) ? this->implicitLen : RADIOLIB_LR11X0_MAX_PACKET_LENGTH, this->crcTypeGFSK, this->whitening));
   }
 
   return(RADIOLIB_ERR_WRONG_MODEM);
 }
 
 int16_t LR11x0::setTCXO(float voltage, uint32_t delay) {
-  // check if TCXO is enabled at all
-  if(this->XTAL) {
-    return(RADIOLIB_ERR_INVALID_TCXO_VOLTAGE);
-  }
-
   // set mode to standby
   standby();
 
@@ -1053,6 +1085,7 @@ int16_t LR11x0::setTCXO(float voltage, uint32_t delay) {
   }
 
   // calculate delay value
+  this->tcxoDelay = delay;
   uint32_t delayValue = (uint32_t)((float)delay / 30.52f);
   if(delayValue == 0) {
     delayValue = 1;
@@ -1097,7 +1130,8 @@ int16_t LR11x0::setCRC(uint8_t len, uint32_t initial, uint32_t polynomial, bool 
     }
 
     this->crcLenGFSK = len;
-    state = setPacketParamsGFSK(this->preambleLengthGFSK, this->preambleDetLength, this->syncWordLength, this->addrComp, this->packetType, RADIOLIB_LR11X0_MAX_PACKET_LENGTH, this->crcTypeGFSK, this->whitening);
+    state = setPacketParamsGFSK(this->preambleLengthGFSK, this->preambleDetLength, this->syncWordLength, this->addrComp, this->packetType, 
+      (this->packetType == RADIOLIB_LR11X0_GFSK_PACKET_LENGTH_FIXED) ? this->implicitLen : RADIOLIB_LR11X0_MAX_PACKET_LENGTH, this->crcTypeGFSK, this->whitening);
     RADIOLIB_ASSERT(state);
 
     state = setGfskCrcParams(initial, polynomial);
@@ -1153,27 +1187,6 @@ float LR11x0::getRSSI(bool packet, bool skipReceive) {
   return(val);
 }
 
-// mb: add integer version
-int8_t LR11x0::getRSSIint( /* always packet */ )
-{
-  // get last packet RSSI from packet status
-  uint8_t packetStatus = 0;
-  uint8_t type = RADIOLIB_LR11X0_PACKET_TYPE_NONE;
-  (void)getPacketType(&type);
-  if(type == RADIOLIB_LR11X0_PACKET_TYPE_LORA) {
-      uint8_t buff[3] = { 0 };
-      (void)this->SPIcommand(RADIOLIB_LR11X0_CMD_GET_PACKET_STATUS, false, buff, sizeof(buff));
-      packetStatus = buff[0];
-  } else if(type == RADIOLIB_LR11X0_PACKET_TYPE_GFSK) {
-      uint8_t buff[4] = { 0 };
-      (void)this->SPIcommand(RADIOLIB_LR11X0_CMD_GET_PACKET_STATUS, false, buff, sizeof(buff));
-      packetStatus = buff[1];
-  }
-  packetStatus >>= 1;
-  int8_t rssiPkt = (int8_t) packetStatus;
-  return -rssiPkt;
-}
-
 float LR11x0::getSNR() {
   float val = 0;
 
@@ -1199,16 +1212,16 @@ size_t LR11x0::getPacketLength(bool update) {
 size_t LR11x0::getPacketLength(bool update, uint8_t* offset) {
   (void)update;
 
-  // in implicit mode, return the cached value
+  // in implicit mode, return the cached value if the offset was not requested
   uint8_t type = RADIOLIB_LR11X0_PACKET_TYPE_NONE;
   (void)getPacketType(&type);
-  if((type == RADIOLIB_LR11X0_PACKET_TYPE_LORA) && (this->headerType == RADIOLIB_LRXXXX_LORA_HEADER_IMPLICIT)) {
+  if((type == RADIOLIB_LR11X0_PACKET_TYPE_LORA) && (this->headerType == RADIOLIB_LRXXXX_LORA_HEADER_IMPLICIT) && (!offset)) {
     return(this->implicitLen);
   }
 
+  // if offset was requested, or in explicit mode, we always have to perform the SPI transaction
   uint8_t len = 0;
   int state = getRxBufferStatus(&len, offset);
-  RADIOLIB_DEBUG_BASIC_PRINT("getRxBufferStatus state = %d\n", state);
   (void)state;
   return((size_t)len);
 }
@@ -1216,7 +1229,7 @@ size_t LR11x0::getPacketLength(bool update, uint8_t* offset) {
 RadioLibTime_t LR11x0::getTimeOnAir(size_t len) {
   ModemType_t modem;
   getModem(&modem);
-  return(LRxxxx::getTimeOnAir(len, modem));
+  return(LRxxxx::getToA(len, modem));
 }
 
 uint32_t LR11x0::getIrqFlags() {
@@ -1561,7 +1574,7 @@ int16_t LR11x0::launchMode() {
     } break;
   
     case(RADIOLIB_RADIO_MODE_TX): {
-      this->mod->setRfSwitchState(Module::MODE_TX);
+      this->mod->setRfSwitchState(this->txMode);
       state = setTx(RADIOLIB_LR11X0_TX_TIMEOUT_NONE);
       RADIOLIB_ASSERT(state);
 
@@ -1614,46 +1627,38 @@ int16_t LR11x0::workaroundGFSK() {
   return(this->writeRegMemMask32(RADIOLIB_LR11X0_REG_GFSK_FIX3, 0x01FF03, valFix3));
 }
 
-int16_t LR11x0::modSetup(float tcxoVoltage, uint8_t modem, bool fast) {
+int16_t LR11x0::modSetup(uint8_t modem) {
+  this->mod->init();
+  this->mod->hal->pinMode(this->mod->getIrq(), this->mod->hal->GpioModeInput);
+  this->mod->hal->pinMode(this->mod->getGpio(), this->mod->hal->GpioModeInput);
+  this->mod->spiConfig.cmds[RADIOLIB_MODULE_SPI_COMMAND_READ] = RADIOLIB_LR11X0_CMD_READ_REG_MEM;
+  this->mod->spiConfig.cmds[RADIOLIB_MODULE_SPI_COMMAND_WRITE] = RADIOLIB_LR11X0_CMD_WRITE_REG_MEM;
+  this->mod->spiConfig.cmds[RADIOLIB_MODULE_SPI_COMMAND_NOP] = RADIOLIB_LR11X0_CMD_NOP;
+  this->mod->spiConfig.cmds[RADIOLIB_MODULE_SPI_COMMAND_STATUS] = RADIOLIB_LR11X0_CMD_GET_STATUS;
+  this->mod->spiConfig.widths[RADIOLIB_MODULE_SPI_WIDTH_ADDR] = Module::BITS_32;
+  this->mod->spiConfig.widths[RADIOLIB_MODULE_SPI_WIDTH_STATUS] = Module::BITS_8;
+  this->gnss = false;
 
-  // mb: skip module init() if "fast"
-  if (! fast) {
-
-      this->mod->init();
-      this->mod->hal->pinMode(this->mod->getIrq(), this->mod->hal->GpioModeInput);
-      this->mod->hal->pinMode(this->mod->getGpio(), this->mod->hal->GpioModeInput);
-      this->mod->spiConfig.cmds[RADIOLIB_MODULE_SPI_COMMAND_READ] = RADIOLIB_LR11X0_CMD_READ_REG_MEM;
-      this->mod->spiConfig.cmds[RADIOLIB_MODULE_SPI_COMMAND_WRITE] = RADIOLIB_LR11X0_CMD_WRITE_REG_MEM;
-      this->mod->spiConfig.cmds[RADIOLIB_MODULE_SPI_COMMAND_NOP] = RADIOLIB_LR11X0_CMD_NOP;
-      this->mod->spiConfig.cmds[RADIOLIB_MODULE_SPI_COMMAND_STATUS] = RADIOLIB_LR11X0_CMD_GET_STATUS;
-      this->mod->spiConfig.widths[RADIOLIB_MODULE_SPI_WIDTH_ADDR] = Module::BITS_32;
-      this->mod->spiConfig.widths[RADIOLIB_MODULE_SPI_WIDTH_STATUS] = Module::BITS_8;
-      this->gnss = false;
-
-      // try to find the LR11x0 chip - this will also reset the module at least once
-      if(!LR11x0::findChip(this->chipType)) {
-        RADIOLIB_DEBUG_BASIC_PRINTLN("No LR11x0 found!");
-        this->mod->term();
-        return(RADIOLIB_ERR_CHIP_NOT_FOUND);
-      }
-      RADIOLIB_DEBUG_BASIC_PRINTLN("M\tLR11x0");
-
-  }  // end of if (! fast)
+  // try to find the LR11x0 chip - this will also reset the module at least once
+  if(!LR11x0::findChip(this->chipType)) {
+    RADIOLIB_DEBUG_BASIC_PRINTLN("No LR11x0 found!");
+    this->mod->term();
+    return(RADIOLIB_ERR_CHIP_NOT_FOUND);
+  }
+  RADIOLIB_DEBUG_BASIC_PRINTLN("M\tLR11x0");
 
   // set mode to standby
   int16_t state = standby();
   RADIOLIB_ASSERT(state);
 
-  if (! fast) {  // mb:
-      // set TCXO control, if requested
-      if(!this->XTAL && tcxoVoltage > 0.0f) {
-        state = setTCXO(tcxoVoltage);
-        RADIOLIB_ASSERT(state);
-      }
+  // set TCXO control, if requested
+  if(this->tcxoVoltage > 0.0f) {
+    state = setTCXO(this->tcxoVoltage);
+    RADIOLIB_ASSERT(state);
   }
 
   // configure settings not accessible by API
-  return(config(modem, fast));
+  return(config(modem));
 }
 
 bool LR11x0::findChip(uint8_t ver) {
@@ -1691,7 +1696,7 @@ bool LR11x0::findChip(uint8_t ver) {
   return(flagFound);
 }
 
-int16_t LR11x0::config(uint8_t modem, bool fast) {  // mb: added "fast" option
+int16_t LR11x0::config(uint8_t modem) {
   int16_t state = RADIOLIB_ERR_UNKNOWN;
 
   // set Rx/Tx fallback mode to STDBY_RC
@@ -1702,12 +1707,6 @@ int16_t LR11x0::config(uint8_t modem, bool fast) {  // mb: added "fast" option
   state = this->clearIrqState(RADIOLIB_LR11X0_IRQ_ALL);
   state |= this->setDioIrqParams(RADIOLIB_LR11X0_IRQ_NONE);
   RADIOLIB_ASSERT(state);
-
-  // mb: added "fast" option to skip calibration on repeat calls
-  if (fast) {
-      state = this->setPacketType(modem);
-      return state;
-  }
 
   // calibrate all blocks
   state = this->calibrate(RADIOLIB_LR11X0_CALIBRATE_ALL);
@@ -1730,6 +1729,13 @@ int16_t LR11x0::config(uint8_t modem, bool fast) {  // mb: added "fast" option
   #else
   RADIOLIB_ASSERT(state);
   #endif
+
+  // enable driving DIOs in sleep mode
+  // this prevents IRQ going high when the device goes to sleep
+  // especially when using Rx duty cycle, this woukld make it look like received packets
+  // there seems to be no measurable impact on power consumption in sleep mode
+  state = this->driveDiosInSleepMode(true);
+  RADIOLIB_ASSERT(state);
 
   // set modem
   state = this->setPacketType(modem);

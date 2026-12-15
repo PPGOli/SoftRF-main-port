@@ -17,8 +17,8 @@ p.warn {
 <script><!--
 
 const version = 1;
-const volume  = 2;
-const pointer = 2;
+// const volume = 2;
+// const pointer = 2;
 
 // Compute NMEA checksum and display it
 function UpdateChecksum()
@@ -31,8 +31,8 @@ function UpdateChecksum()
       + document.getElementById("actype").value + ","
       + document.getElementById("alarm").value + ","
       + document.getElementById("txpower").value + ","
-      + volume  + ","
-      + pointer + ","
+      + document.getElementById("volume").value + ","
+      + document.getElementById("ledring").value + ","
       + document.getElementById("gnss").value + ","
       + document.getElementById("priv").value + ","
       + document.getElementById("legacy").value + ","
@@ -111,6 +111,20 @@ function SelTxPower()
 {
   var txpower = document.getElementById("TxPowers");
   document.getElementById("txpower").value = txpower.options[txpower.selectedIndex].value;
+  UpdateChecksum();
+}
+
+function SelVolume()
+{
+  var volume = document.getElementById("Volumes");
+  document.getElementById("volume").value = volume.options[volume.selectedIndex].value;
+  UpdateChecksum();
+}
+
+function SelLEDRing()
+{
+  var ledring = document.getElementById("LED_Ring");
+  document.getElementById("ledring").value = ledring.options[ledring.selectedIndex].value;
   UpdateChecksum();
 }
 
@@ -217,10 +231,8 @@ function InitSettings()
   document.getElementById("actype").value     = 1;
   document.getElementById("alarm").value      = 1;
   document.getElementById("txpower").value    = 0;
-
-//  document.getElementById("volume").value   = 0;
-//  document.getElementById("pointer").value  = 0;
-
+  document.getElementById("volume").value     = 2;
+  document.getElementById("ledring").value    = 2;
   document.getElementById("gnss").value       = 1;
   document.getElementById("priv").value       = 0;
   document.getElementById("legacy").value     = 1;
@@ -271,6 +283,9 @@ If you are affected - please, consider to update
 <option value=2>P3I</option>
 <option value=5>FANET</option>
 <option value=4>UAT</option>
+<option value=3>1090ES</option>
+<option value=7>ADS-L</option>
+<option value=6>PRoL</option>
 </select>
 </td>
 </tr>
@@ -280,16 +295,17 @@ If you are affected - please, consider to update
 <td align=right>
 <select id="Regions" onchange="SelRegion()">
 <!-- <option value='0'>AUTO</option> -->
-<option selected value='1'>EU (868.2 MHz)</option>
-<option value='5'>RU (868.8 MHz)</option>
-<option value='6'>CN (470 MHz)</option>
-<option value='2'>US/CA (915 MHz)</option>
-<option value='4'>NZ (869.25 MHz)</option>
-<option value='7'>UK (869.52 MHz)</option>
-<option value='3'>AU (921 MHz)</option>
-<option value='8'>IN (866 MHz)</option>
-<option value='10'>KR (920.9 MHz)</option>
-<option value='9'>IL (916.2 MHz)</option>
+<option selected value='1'>EU</option>
+<option value='5'>RU</option>
+<option value='6'>CN</option>
+<option value='2'>US/CA</option>
+<option value='4'>NZ</option>
+<!-- <option value='7'>UK</option> -->
+<option value='3'>AU</option>
+<option value='8'>IN</option>
+<option value='10'>KR</option>
+<option value='9'>IL</option>
+<!-- <option value='11'>Reserved</option> -->
 </select>
 </td>
 </tr>
@@ -301,10 +317,12 @@ If you are affected - please, consider to update
 <option selected value='1'>Glider</option>
 <option value='2'>Towplane</option>
 <option value='8'>Powered</option>
+<option value='9'>Jet</option>
 <option value='3'>Helicopter</option>
 <option value='13'>UAV</option>
 <option value='6'>Hangglider</option>
 <option value='7'>Paraglider</option>
+<option value='4'>Parachute</option>
 <option value='11'>Balloon</option>
 <option value='15'>Static</option>
 </select>
@@ -332,6 +350,28 @@ If you are affected - please, consider to update
 </select>
 </td>
 </tr>
+
+<tr>
+<th align=left>Volume</th>
+<td align=right>
+<select id="Volumes" onchange="SelVolume()">
+<option value='0'>Loud</option>
+<option value='1'>Low</option>
+<option selected value='2'>Off</option>
+</select>
+</td>
+</tr>
+
+<!-- <tr>
+<th align=left>LED ring direction</th>
+<td align=right>
+<select id="LED_Ring" onchange="SelLEDRing()">
+<option value='0'>CoG Up</option>
+<option value='1'>North Up</option>
+<option selected value='2'>Off</option>
+</select>
+</td>
+</tr> -->
 
 <tr>
 <th align=left>NMEA sentences:</th>
@@ -433,6 +473,8 @@ If you are affected - please, consider to update
 <!-- A/C type:  --><input type="hidden" id="actype" size="2">
 <!-- Alarm:  --><input type="hidden" id="alarm" size="1">
 <!--<p> Tx power:  --><input hidden="text" id="txpower" size="1">
+<!-- Volume:  --><input type="hidden" id="volume" size="1">
+<!-- LED ring:  --><input type="hidden" id="ledring" size="1">
 <!-- GNSS:  --><input type="hidden" id="gnss" size="1">
 <!-- Private:  --><input type="hidden" id="priv" size="1">
 <!-- Legacy:  --><input type="hidden" id="legacy" size="1">
@@ -447,5 +489,13 @@ If you are affected - please, consider to update
 <hr>
 <h4 align=center><tt><span id="output" style="font-family: monospace;"></span><br><br></tt></h4>
 </form>
+<hr>
+<table width=100%%>
+<tr>
+<th align=left>Useful links:</th>
+<td align=left><a href="https://googlechromelabs.github.io/serial-terminal/">Web Serial Terminal</a></td>
+<td align=left><a href="https://loginov-rocks.github.io/Web-Bluetooth-Terminal/">Web Bluetooth LE Terminal</a></td>
+</tr>
+</table>
 </body>
 </html>

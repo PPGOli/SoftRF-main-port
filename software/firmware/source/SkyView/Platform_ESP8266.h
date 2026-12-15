@@ -1,6 +1,6 @@
 /*
  * Platform_ESP8266.h
- * Copyright (C) 2019-2021 Linar Yusupov
+ * Copyright (C) 2019-2026 Linar Yusupov
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -34,9 +34,13 @@
 /* Maximum of tracked flying objects is now SoC-specific constant */
 #define MAX_TRACKING_OBJECTS    8
 
+#define EEPROM_commit()         EEPROM.commit()
+
 #define SOC_A0_VOLTAGE_DIVIDER  (950.0 / 3.2)
 
 /* Peripherals */
+#define EXCLUDE_ETHERNET
+
 #define SOC_GPIO_PIN_SWSER_RX D3
 #define SOC_GPIO_PIN_SWSER_TX D1 // 9  /* not in use */
 #define SOC_GPIO_PIN_BATTERY  A0

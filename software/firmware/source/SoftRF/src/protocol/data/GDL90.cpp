@@ -1,6 +1,6 @@
 /*
  * GDL90Helper.cpp
- * Copyright (C) 2016-2021 Linar Yusupov
+ * Copyright (C) 2016-2026 Linar Yusupov
  *
  * Inspired by Eric's Dey Python GDL-90 encoder:
  * https://github.com/etdey/gdl90
@@ -24,15 +24,11 @@
 #include <protocol.h>
 
 #include "../../system/SoC.h"
-#include "../../system/Time.h"
 #include "GDL90.h"
-#include "../radio/ES1090.h"
-#include "../../driver/RF.h"
-#include "../../driver/Baro.h"
 #include "../../driver/GNSS.h"
-#include "../../driver/Settings.h"
+#include "../../driver/EEPROM.h"
+#include "../../driver/RF.h"
 #include "../../driver/WiFi.h"
-#include "../../driver/Bluetooth.h"
 #include "../../TrafficHelper.h"
 #include "../radio/Legacy.h"
 #include "NMEA.h"
@@ -41,23 +37,27 @@
 #include "../../AHRS.h"
 #endif /* ENABLE_AHRS */
 
-#define ADDR_TO_HEX_STR(s, c) (s += ((c) < 0x10 ? "0" : "") + String((c), HEX))
+#define ADDR_TO_HEX_STR(s, c) (s += String((c) < 0x10 ? "0" : "") + String((c), HEX))
 
 static GDL90_Msg_HeartBeat_t HeartBeat;
-static GDL90_Msg_Traffic_t Traffic;
+static GDL90_Msg_Traffic_t   Traffic;
+/* static */ GDL90_Msg_Uplink_t    Uplink;
 static GDL90_Msg_OwnershipGeometricAltitude_t GeometricAltitude;
 
 const char *GDL90_CallSign_Prefix[] = {
-  [RF_PROTOCOL_NONE]      = "??",
+  [RF_PROTOCOL_LEGACY]    = "FL",
   [RF_PROTOCOL_OGNTP]     = "OG",
   [RF_PROTOCOL_P3I]       = "PA",
-  [RF_PROTOCOL_ADSB_1090] = "AD",
+  [RF_PROTOCOL_ADSB_1090] = "AB",
   [RF_PROTOCOL_ADSB_UAT]  = "UA",
   [RF_PROTOCOL_FANET]     = "FA",
-  [RF_PROTOCOL_LEGACY]    = "FL",
-  [RF_PROTOCOL_LATEST]    = "FL",
-  [RF_PROTOCOL_ADSL]      = "AL",
-  [RF_PROTOCOL_GDL90]     = "GD"     // data from external device
+  [RF_PROTOCOL_APRS]      = "HA",
+  [RF_PROTOCOL_ADSL_860]  = "AL",
+#if defined(SOFTRF_ENABLE_PAW)
+  [RF_PROTOCOL_EID]       = "EI",
+  [RF_PROTOCOL_GOTENNA]   = "GT",
+  [RF_PROTOCOL_PAW]       = "PA",
+#endif
 };
 
 const uint8_t aircraft_type_to_gdl90[] PROGMEM = {
@@ -88,14 +88,26 @@ const uint8_t gdl90_to_aircraft_type[] PROGMEM = {
 	AIRCRAFT_TYPE_JET,
 	AIRCRAFT_TYPE_POWERED,
 	AIRCRAFT_TYPE_HELICOPTER,
+#if defined(EXCLUDE_AIR7)
 	AIRCRAFT_TYPE_RESERVED,
+#else
+	AIRCRAFT_TYPE_UNKNOWN,
+#endif /* EXCLUDE_AIR7 */
 	AIRCRAFT_TYPE_GLIDER,
 	AIRCRAFT_TYPE_BALLOON,
 	AIRCRAFT_TYPE_PARACHUTE,
 	AIRCRAFT_TYPE_HANGGLIDER,
+#if defined(EXCLUDE_AIR7)
 	AIRCRAFT_TYPE_RESERVED,
+#else
+	AIRCRAFT_TYPE_UNKNOWN,
+#endif /* EXCLUDE_AIR7 */
 	AIRCRAFT_TYPE_UAV,
-	AIRCRAFT_TYPE_RESERVED
+#if defined(EXCLUDE_AIR7)
+	AIRCRAFT_TYPE_RESERVED,
+#else
+	AIRCRAFT_TYPE_UNKNOWN,
+#endif /* EXCLUDE_AIR7 */
 };
 
 #if defined(DO_GDL90_FF_EXT)
@@ -172,7 +184,7 @@ uint16_t GDL90_calcFCS(uint8_t msg_id, uint8_t *msg, int size)
 {
   uint16_t crc16 = 0x0000;  /* seed value */
 
-  crc16 = update_crc_gdl90(crc16, msg_id);   // in firmware\source\libraries\CRC\
+  crc16 = update_crc_gdl90(crc16, msg_id);
 
   for (int i=0; i < size; i++)
   {
@@ -196,12 +208,12 @@ uint8_t *GDL90_EscapeFilter(uint8_t *buf, uint8_t *p, int size)
   return (buf);
 }
 
-static void *msgHeartbeat()
+static void *msgHeartbeat(bool fix)
 {
-  time_t ts = elapsedSecsToday(OurTime);
+  time_t ts = elapsedSecsToday(now());
 
   /* Status Byte 1 */
-  HeartBeat.gnss_pos_valid  = isValidFix() ;
+  HeartBeat.gnss_pos_valid  = fix ;
   HeartBeat.maint_reqd      = 0;
   HeartBeat.ident           = 0;
   HeartBeat.addr_type       = 0;
@@ -226,7 +238,13 @@ static void *msgHeartbeat()
   return (&HeartBeat);
 }
 
-static void *msgType10and20(container_t *aircraft)
+static void *msgUplink()
+{
+  /* FIFO - TODO */
+  return (&Uplink);
+}
+
+static void *msgType10and20(ufo_t *aircraft, bool fix)
 {
   int altitude;
 
@@ -248,7 +266,7 @@ static void *msgType10and20(container_t *aircraft)
     altitude = (int)((aircraft->altitude + altDiff) * _GPS_FEET_PER_METER);
   } else {
     /* If there are no any choice - report GNSS AMSL altitude as pressure altitude */
-    altitude = (int)((aircraft->altitude - ThisAircraft.geoid_separation) * _GPS_FEET_PER_METER);
+    altitude = (int)(aircraft->altitude * _GPS_FEET_PER_METER);
   }
   altitude = (altitude + 1000) / 25; /* Resolution = 25 feet */
 
@@ -270,8 +288,13 @@ static void *msgType10and20(container_t *aircraft)
   Traffic.alert_status  = 0 /* 0x1 */;
   Traffic.addr_type     = 0 /* 0x2 */;
   Traffic.addr          = pack24bit(aircraft->addr) /* pack24bit(0x345678) */;
-  Traffic.latitude      = pack24bit(makeLatitude(aircraft->latitude)) /* pack24bit(0x9abcde) */;
-  Traffic.longitude     = pack24bit(makeLongitude(aircraft->longitude)) /* pack24bit(0xf12345) */;
+  if (fix) {
+    Traffic.latitude    = pack24bit(makeLatitude(aircraft->latitude))   /* pack24bit(0x9abcde) */;
+    Traffic.longitude   = pack24bit(makeLongitude(aircraft->longitude)) /* pack24bit(0xf12345) */;
+  } else {
+    Traffic.latitude    = 0;
+    Traffic.longitude   = 0;
+  }
 
   /*
    * workaround against "implementation dependant"
@@ -280,8 +303,13 @@ static void *msgType10and20(container_t *aircraft)
   Traffic.altitude      = ((altitude >> 4) & 0xFF) | (misc << 8);
   Traffic.misc          = (altitude & 0x00F);
 
-  Traffic.nic           = 8 /* 0xa */;
-  Traffic.nacp          = 8 /* 0xb */;
+  if (fix) {
+    Traffic.nic         = 8 /* 0xa */;
+    Traffic.nacp        = 8 /* 0xb */;
+  } else {
+    Traffic.nic         = 0; /* Unknown */
+    Traffic.nacp        = 0; /* Unknown */
+  }
 
   /*
    * workaround against "implementation dependant"
@@ -299,21 +327,22 @@ static void *msgType10and20(container_t *aircraft)
    * If it is not - generate a callsign substitute,
    * based upon a protocol ID and the ICAO address
    */
-  if (aircraft->callsign[0] == '\0') {
-    memcpy(aircraft->callsign, GDL90_CallSign_Prefix[aircraft->protocol],
-             strlen(GDL90_CallSign_Prefix[aircraft->protocol]));
+  if (strnlen((char *) aircraft->callsign, sizeof(aircraft->callsign)) > 0) {
+    memcpy(Traffic.callsign, aircraft->callsign, sizeof(Traffic.callsign));
+  } else {
+    memcpy((char *)Traffic.callsign, GDL90_CallSign_Prefix[aircraft->protocol],
+      strlen(GDL90_CallSign_Prefix[aircraft->protocol]));
+
     String str = "";
+
     ADDR_TO_HEX_STR(str, (aircraft->addr >> 16) & 0xFF);
     ADDR_TO_HEX_STR(str, (aircraft->addr >>  8) & 0xFF);
     ADDR_TO_HEX_STR(str, (aircraft->addr      ) & 0xFF);
-    str.toUpperCase();
-    memcpy(aircraft->callsign + strlen(GDL90_CallSign_Prefix[aircraft->protocol]),
-            str.c_str(), str.length());
-    /* callsign stays with aircraft until it expires */
-    NMEA_PFLAM(PFLAM_ACALL, aircraft, aircraft->callsign);
-  }
 
-  memcpy(Traffic.callsign, aircraft->callsign, sizeof(Traffic.callsign));
+    str.toUpperCase();
+    memcpy((char *)Traffic.callsign + strlen(GDL90_CallSign_Prefix[aircraft->protocol]),
+      str.c_str(), str.length());
+  }
 
   Traffic.emerg_code    = 0 /* 0x5 */;
 //Traffic.reserved      = 0;
@@ -321,7 +350,7 @@ static void *msgType10and20(container_t *aircraft)
   return (&Traffic);
 }
 
-static void *msgOwnershipGeometricAltitude(container_t *aircraft)
+static void *msgOwnershipGeometricAltitude(ufo_t *aircraft)
 {
   uint16_t vfom = 0x000A;
 
@@ -331,15 +360,15 @@ static void *msgOwnershipGeometricAltitude(container_t *aircraft)
    * the geometric altitude (height above WGS-84 ellipsoid),
    * encoded using 5-foot resolution
    */
-  uint16_t altitude = (int16_t)(aircraft->altitude *    /*  was  + aircraft->geoid_separation */
-                        (_GPS_FEET_PER_METER / 5));
+  uint16_t altitude = (int16_t)((aircraft->altitude + aircraft->geoid_separation) *
+                        _GPS_FEET_PER_METER / 5);
 #else
   /*
    * Vast majority of EFBs deviates from Rev A of GDL90 ICD (2007) specs
    * and uses MSL altitude here.
    * SkyDemon is the only known exception which uses WGS-84 altitude still.
    */
-  uint16_t altitude = (int16_t)((aircraft->altitude - ThisAircraft.geoid_separation) * _GPS_FEET_PER_METER / 5);
+  uint16_t altitude = (int16_t)(aircraft->altitude * _GPS_FEET_PER_METER / 5);
 #endif /* USE_GDL90_MSL */
 
   GeometricAltitude.geo_altitude  = ((altitude & 0x00FF) << 8) | ((altitude & 0xFF00) >> 8) ;
@@ -349,14 +378,14 @@ static void *msgOwnershipGeometricAltitude(container_t *aircraft)
   return (&GeometricAltitude);
 }
 
-static size_t makeHeartbeat(uint8_t *buf)
+static size_t makeHeartbeat(uint8_t *buf, bool fix)
 {
   uint8_t *ptr = buf;
-  uint8_t *msg = (uint8_t *) msgHeartbeat();
+  uint8_t *msg = (uint8_t *) msgHeartbeat(fix);
   uint16_t fcs = GDL90_calcFCS(GDL90_HEARTBEAT_MSG_ID, msg,
                                sizeof(GDL90_Msg_HeartBeat_t));
   uint8_t fcs_lsb, fcs_msb;
-  
+
   fcs_lsb = fcs        & 0xFF;
   fcs_msb = (fcs >> 8) & 0xFF;
 
@@ -370,17 +399,36 @@ static size_t makeHeartbeat(uint8_t *buf)
   return(ptr-buf);
 }
 
-static size_t makeType10and20(uint8_t *buf, uint8_t id, container_t *aircraft)
+#if defined(ENABLE_UAT_UPLINK)
+static size_t makeUplink(uint8_t *buf)
 {
-// >>>  generate output for testing - report ownship as traffic
-  if (settings->debug_flags & DEBUG_SIMULATE)
-      id = GDL90_TRAFFIC_MSG_ID;
-
   uint8_t *ptr = buf;
-  uint8_t *msg = (uint8_t *) msgType10and20(aircraft);
+  uint8_t *msg = (uint8_t *) msgUplink();
+  uint16_t fcs = GDL90_calcFCS(GDL90_UAT_UPLINK_MSG_ID, msg,
+                               sizeof(GDL90_Msg_Uplink_t));
+  uint8_t fcs_lsb, fcs_msb;
+
+  fcs_lsb = fcs        & 0xFF;
+  fcs_msb = (fcs >> 8) & 0xFF;
+
+  *ptr++ = 0x7E; /* Start flag */
+  *ptr++ = GDL90_UAT_UPLINK_MSG_ID;
+  ptr = GDL90_EscapeFilter(ptr, msg, sizeof(GDL90_Msg_Uplink_t));
+  ptr = GDL90_EscapeFilter(ptr, &fcs_lsb, 1);
+  ptr = GDL90_EscapeFilter(ptr, &fcs_msb, 1);
+  *ptr++ = 0x7E; /* Stop flag */
+
+  return(ptr-buf);
+}
+#endif /* ENABLE_UAT_UPLINK */
+
+static size_t makeType10and20(uint8_t *buf, uint8_t id, ufo_t *aircraft, bool fix)
+{
+  uint8_t *ptr = buf;
+  uint8_t *msg = (uint8_t *) msgType10and20(aircraft, fix);
   uint16_t fcs = GDL90_calcFCS(id, msg, sizeof(GDL90_Msg_Traffic_t));
   uint8_t fcs_lsb, fcs_msb;
-  
+
   fcs_lsb = fcs        & 0xFF;
   fcs_msb = (fcs >> 8) & 0xFF;
 
@@ -394,7 +442,7 @@ static size_t makeType10and20(uint8_t *buf, uint8_t id, container_t *aircraft)
   return(ptr-buf);
 }
 
-static size_t makeGeometricAltitude(uint8_t *buf, container_t *aircraft)
+static size_t makeGeometricAltitude(uint8_t *buf, ufo_t *aircraft)
 {
   uint8_t *ptr = buf;
   uint8_t *msg = (uint8_t *) msgOwnershipGeometricAltitude(aircraft);
@@ -436,58 +484,44 @@ static size_t makeFFid(uint8_t *buf)
 
   return(ptr-buf);
 }
-#endif
+#endif /* DO_GDL90_FF_EXT */
 
-#define makeOwnershipReport(b,a)  makeType10and20(b, GDL90_OWNSHIP_MSG_ID, a)
-#define makeTrafficReport(b,a)    makeType10and20(b, GDL90_TRAFFIC_MSG_ID, a)
+#define makeOwnershipReport(b,a,f) makeType10and20(b, GDL90_OWNSHIP_MSG_ID, a, f)
+#define makeTrafficReport(b,a)     makeType10and20(b, GDL90_TRAFFIC_MSG_ID, a, true)
 
 static void GDL90_Out(byte *buf, size_t size)
 {
   if (size > 0) {
     switch(settings->gdl90)
     {
-    case DEST_UART:
+    case GDL90_UART:
       if (SoC->UART_ops) {
         SoC->UART_ops->write(buf, size);
       } else {
-        Serial.write(buf, size);
+        SerialOutput.write(buf, size);
       }
       break;
-    case DEST_UART2:
-#if defined(ESP32)
-      if (has_serial2)
-        Serial2.write(buf, size);
-#endif
-      break;
-#if !defined(EXCLUDE_WIFI)
-    case DEST_UDP:
+    case GDL90_UDP:
       {
         SoC->WiFi_transmit_UDP(GDL90_DST_PORT, buf, size);
       }
       break;
-    case DEST_TCP:
-#if defined(NMEA_TCP_SERVICE)
-      WiFi_transmit_TCP((char*)buf, size);
-#endif
-      break;
-#endif
-#if defined(ARDUINO_ARCH_NRF52)
-    case DEST_USB:
+    case GDL90_USB:
       {
         if (SoC->USB_ops) {
           SoC->USB_ops->write(buf, size);
         }
       }
       break;
-#endif
-    case DEST_BLUETOOTH:
+    case GDL90_BLUETOOTH:
       {
-        if (BTactive && SoC->Bluetooth_ops) {
+        if (SoC->Bluetooth_ops) {
           SoC->Bluetooth_ops->write(buf, size);
         }
       }
       break;
-    case DEST_NONE:
+    case GDL90_TCP:
+    case GDL90_OFF:
     default:
       break;
     }
@@ -497,15 +531,22 @@ static void GDL90_Out(byte *buf, size_t size)
 void GDL90_Export()
 {
   size_t size;
-  float distance;
-  time_t this_moment = OurTime;
-//  uint8_t *buf = (uint8_t *) (sizeof(UDPpacketBuffer) < UDP_PACKET_BUFSIZE ?
-//                              NMEABuffer : UDPpacketBuffer);
-  uint8_t *buf = (uint8_t *) NMEABuffer;
+  time_t this_moment = now();
+  uint8_t *buf = (uint8_t *) (sizeof(UDPpacketBuffer) < UDP_PACKET_BUFSIZE ?
+                              NMEABuffer : UDPpacketBuffer);
 
-  if (settings->gdl90 != DEST_NONE) {
-    size = makeHeartbeat(buf);
+  if (settings->gdl90 != GDL90_OFF) {
+    bool hasfix = isValidFix();
+
+    size = makeHeartbeat(buf, hasfix);
     GDL90_Out(buf, size);
+
+#if defined(ENABLE_UAT_UPLINK)
+    if (settings->rf_protocol == RF_PROTOCOL_ADSB_UAT) {
+      size = makeUplink(buf);
+      GDL90_Out(buf, size);
+    }
+#endif /* ENABLE_UAT_UPLINK */
 
 #if defined(DO_GDL90_FF_EXT)
     size = makeFFid(buf);
@@ -517,161 +558,41 @@ void GDL90_Export()
     GDL90_Out(buf, size);
 #endif /* ENABLE_AHRS */
 
-    if (isValidFix()) {
-      size = makeOwnershipReport(buf, &ThisAircraft);
+/*
+ * Specs say that a device should supply OwnershipReport with lat=lon=NIC=0
+ * when own GNSS location is not available.
+ * However,
+ * 1) not every GDL90 device behavies this way ;
+ * 2) some EFBs get confused when they receive lat=lon=NIC=0 values
+ */
+#if 1
+    if (hasfix)
+#endif
+    {
+      size = makeOwnershipReport(buf, &ThisAircraft, hasfix);
       GDL90_Out(buf, size);
+    }
 
+    if (hasfix) {
       size = makeGeometricAltitude(buf, &ThisAircraft);
       GDL90_Out(buf, size);
+    }
 
-      for (int i=0; i < MAX_TRACKING_OBJECTS; i++) {
+    for (int i=0; i < MAX_TRACKING_OBJECTS; i++) {
+      if (Container[i].addr &&
+         (this_moment - Container[i].timestamp) <= EXPORT_EXPIRATION_TIME) {
 
-        // do not echo GDL90 traffic data back to its source
-        if (Container[i].addr
-         && (Container[i].protocol != RF_PROTOCOL_GDL90 || settings->gdl90 != settings->gdl90_in)
-         && (this_moment - Container[i].timestamp) <= settings->expire) {
+        /*
+         * Disable distance filter when we have no GNSS data source to locate
+         * own position. Assume that we never gonna fly over 'Null Island'.
+         */
 
-          distance = Container[i].distance;
-
-          if (distance < ALARM_ZONE_NONE) {
-            size = makeTrafficReport(buf, &Container[i]);
-            GDL90_Out(buf, size);
-          }
+        if ((ThisAircraft.latitude == 0 && ThisAircraft.longitude == 0) ||
+            Container[i].distance < ALARM_ZONE_NONE) {
+          size = makeTrafficReport(buf, &Container[i]);
+          GDL90_Out(buf, size);
         }
       }
     }
   }
-}
-
-// ********************************************************
-
-// Code for processing GDL90 input - by Moshe Braner, Feb 2024
-
-// decode the GDL90 traffic message and pass it to TrafficHelper.cpp
-//   - but first discard traffic that is too far or too high
-void process_traffic_message(char* buf)
-{
-  static ufo_t fo;
-  GDL90_Msg_Traffic_t *tp = (GDL90_Msg_Traffic_t *) buf;
-
-  // this is our private "fo" for GDL90 input only, same fields are overwritten each time
-  fo.addr_type = ((tp->addr_type==0 || tp->addr_type==2)? ADDR_TYPE_ICAO : ADDR_TYPE_FLARM);
-  uint32_t addr = pack24bit(tp->addr);
-  if (addr == ThisAircraft.addr)        // somehow echoed back
-      return;
-  if (addr == settings->ignore_id)      // ID told in settings to ignore
-      return;
-  fo.addr = addr;
-  uint32_t ulatlon = pack24bit(tp->latitude);
-  if (ulatlon & 0x800000)  ulatlon |= 0xFF000000;
-  int32_t ilatlon = (int32_t) ulatlon;
-  fo.latitude = ((float) ilatlon) * (180.0 / 0x800000);
-  // 1 degree latitude = about 111 km
-  float latdiffkm = fabs(fo.latitude - ThisAircraft.latitude) * 111.3f;
-  float hrangekm = (float) settings->hrange1090;
-  if (latdiffkm > hrangekm)
-      return;
-  ulatlon = pack24bit(tp->longitude);
-  if (ulatlon & 0x800000)  ulatlon |= 0xFF000000;
-  ilatlon = (int32_t) ulatlon;
-  fo.longitude = ((float) ilatlon) * (180.0 / 0x800000);
-  float londiffkm = fabs(fo.longitude - ThisAircraft.longitude) * 111.3f * CosLat();
-  if (londiffkm > hrangekm)
-      return;
-  if (latdiffkm*latdiffkm + londiffkm*londiffkm > hrangekm*hrangekm)
-      return;
-  // tp->misc is really the LSNibble of alt
-  // the real misc is in bits 8-11 of tp->altitude
-  //uint32_t ialt = (((tp->altitude & 0xFF) << 4) | tp->misc);
-  //uint8_t misc = ((tp->altitude & 0xF00) >> 8);
-  // another way to handle this mess is to reference byte positions in the buf
-  uint32_t ialt = (((uint32_t)((uint8_t)buf[10])) << 4) | ((((uint8_t)buf[11]) & 0xF0) >> 4);
-  uint8_t misc = (((uint8_t)buf[11]) & 0x0F);
-  fo.altitude = ((float) (25*ialt - 1000)) * (1.0 / _GPS_FEET_PER_METER);
-  // this is pressure altitude, try and correct
-  if (baro_chip != NULL)
-      fo.altitude += ThisAircraft.baro_alt_diff;
-  else
-      fo.altitude += average_baro_alt_diff;
-  if (fabs(fo.altitude - ThisAircraft.altitude) > (float)(100*(uint32_t)settings->vrange1090))  // meters
-      return;
-  fo.airborne = ((misc & 0x08) != 0);
-  // similar mess:
-  uint16_t horiz_vel = (((uint32_t)((uint8_t)buf[13])) << 4) | ((((uint8_t)buf[14]) & 0xF0) >> 4);
-  fo.speed = (float) horiz_vel;       // knots
-  //uint16_t vert_vel  = ((((uint8_t)buf[14]) & 0x0F) << 8) | ((uint8_t)buf[15]);
-  if ((((uint8_t)buf[14]) & 0x0F) != 0) {
-      fo.vs = 0;  // not available
-  } else {
-      fo.vs = (float) (((uint32_t)((uint8_t)buf[15])) << 6);    // was in units of 64 fpm
-  }
-  //fo.course = ((float)tp->track) * (360.0 / 256.0);
-  if (misc & 0x03)
-      fo.course = (float) ((((uint32_t)tp->track) * 360) >> 8);
-  else
-      fo.course = 0;  // not available
-  fo.aircraft_type = GDL90_TO_AT(tp->emit_cat);
-
-#if 0
-Serial.printf("GDL90>%x %s, %f, %f, %.0f\r\n",
-  fo.addr, fo.callsign, fo.latitude,  fo.longitude,  fo.altitude );
-  /* , fo.speed, fo.vs, fo.course */
-#endif
-
-  fo.tx_type = TX_TYPE_ADSB;        // may not be correct, but have to assume
-  fo.protocol = RF_PROTOCOL_GDL90;  // not an RF protocol, but that is the data source
-  fo.timestamp = ThisAircraft.timestamp;
-  fo.gnsstime_ms = millis();
-  fo.addr_type = ADDR_TYPE_ICAO;
-  fo.airborne = 1;
-  fo.circling = 0;
-#if defined(ESP32)
-  ++adsb_packets_counter;    // in GNS5892
-#endif
-  RF_last_rssi = 0;
-  AddTraffic(&fo, (char *) tp->callsign, (size_t) sizeof(tp->callsign));
-}
-
-// Accummulate bytes in traffic data message - ignore all others
-#define WAIT_FOR_FLAG 128
-#define GOT_FLAG      129
-void GDL90_bridge_buf(char c, char* buf, int& n)
-{
-    if (n == WAIT_FOR_FLAG) {
-        if (c == 0x7E)           // wait for a start flag
-            n = GOT_FLAG;
-    } else if (n == GOT_FLAG) {
-        if (c == GDL90_TRAFFIC_MSG_ID)
-            n = 0;               // ready to receive message bytes
-        else if (c != 0x7E)
-            n = WAIT_FOR_FLAG;   // ignore non-traffic messages
-        // else two flags in a row, leave state = GOT_FLAG
-    } else if (n > 31) {
-        if (n > (30+32)) {
-            n = WAIT_FOR_FLAG;   // guard against buffer overrun
-        } else {
-            c ^= 0x20;           // finish escape sequence
-            n -= 32;
-            buf[n++] = c;
-        }
-    } else if (c == 0x7D) {
-        n += 32;                 // start escape sequence
-    } else if (c == 0x7E) {      // Start or stop flag
-        if (n == 29) {           // length of a valid traffic message + checksum
-            uint16_t fcs = GDL90_calcFCS(GDL90_TRAFFIC_MSG_ID, (uint8_t*)buf, 27);
-            uint8_t fcs_lsb = fcs        & 0xFF;
-            uint8_t fcs_msb = (fcs >> 8) & 0xFF;
-            if (buf[28]==fcs_msb && buf[27]==fcs_lsb) {  // valid checksum
-                process_traffic_message(buf);
-            } else {
-                Serial.println(F("GDL90 msg rcvd has invalid checksum"));
-            }
-            NMEA_bridge_sent = true;   // not really sent, but substantial processing
-        } else {
-            Serial.println(F("GDL90 msg rcvd has wrong length"));
-        }
-        n = WAIT_FOR_FLAG;
-    } else {
-       buf[n++] = c;
-    }
 }

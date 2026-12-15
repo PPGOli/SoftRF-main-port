@@ -2,32 +2,34 @@
 #include <_ansi.h>
 #include <time.h>
 
-#if !defined(ENERGIA_ARCH_CC13XX) && !defined(ENERGIA_ARCH_CC13X2) && \
-    !defined(ARDUINO_ARCH_NRF52)
+#if !defined(ENERGIA_ARCH_CC13XX) && !defined(ENERGIA_ARCH_CC13X2)   && \
+    !defined(ARDUINO_ARCH_NRF52)  && !defined(ARDUINO_ARCH_NRF52840) && \
+    !defined(ARDUINO_ARCH_SAMD)   && !defined(ARDUINO_ARCH_ZEPHYR)   && \
+    !defined(ARDUINO_ARCH_NRF54L15CLEAN)
 #include <pgmspace.h>
-#if defined(ARDUINO_ARCH_STM32)
+#if defined(ARDUINO_ARCH_ESP32)
+#include "esp_idf_version.h"
+#endif
+#if defined(ARDUINO_ARCH_STM32) || defined(ARDUINO_ARCH_RP2040) || \
+   (defined(ARDUINO_ARCH_ESP32) && ESP_IDF_VERSION_MAJOR>=4)
 #define	_AND		,
 #define	_CONST		const
 #define	_EXFUN(name, proto)		name proto
 #define	_DEFUN(name, arglist, args)	name(args)
+#ifndef _VOID
+#define	_VOID		void
+#endif
 #endif
 #else
 #include <avr/pgmspace.h>
-#if defined(ARDUINO_ARCH_NRF52)
+#if defined(ARDUINO_ARCH_NRF52) || defined(ARDUINO_ARCH_NRF52840) || \
+    defined(ARDUINO_ARCH_SAMD)  || defined(ARDUINO_ARCH_ZEPHYR)   || \
+    defined(ARDUINO_ARCH_NRF54L15CLEAN)
 #define	_AND		,
 #define	_CONST		const
 #define	_EXFUN(name, proto)		name proto
 #define	_DEFUN(name, arglist, args)	name(args)
 #endif
-#endif
-
-#if !defined(_CONST)
-/* >>> added since these symbols were not found in compilation */
-/* >>> still got some warnings */
-#define	_AND		,
-#define	_CONST		const
-#define	_EXFUN(name, proto)		name proto
-#define	_DEFUN(name, arglist, args)	name(args)
 #endif
 
 #define SECSPERMIN	60L

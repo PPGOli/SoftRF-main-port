@@ -1,6 +1,6 @@
 /*
  * Protocol.h
- * Copyright (C) 2017-2021 Linar Yusupov
+ * Copyright (C) 2017-2026 Linar Yusupov
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -21,29 +21,33 @@
 
 enum
 {
-	RF_PROTOCOL_NONE      = 0,
-	RF_PROTOCOL_OGNTP     = 1,    /* Open Glider Network tracker */
-	RF_PROTOCOL_P3I       = 2,    /* PilotAware */
-	RF_PROTOCOL_ADSB_1090 = 3,    /* ADS-B 1090ES */
-	RF_PROTOCOL_ADSB_UAT  = 4,    /* ADS-B UAT */
-	RF_PROTOCOL_FANET     = 5,    /* Skytraxx */
-	RF_PROTOCOL_LEGACY    = 6,    /* Air V6 */
-	RF_PROTOCOL_LATEST    = 7,    /* new 2024 protocol */
-	RF_PROTOCOL_ADSL      = 8,    /* ADS-L on OGNTP frequency */
-	RF_PROTOCOL_GDL90     = 9     /* from external device */
+	RF_PROTOCOL_LEGACY,    /* Air V6 */
+	RF_PROTOCOL_OGNTP,     /* Open Glider Network tracker */
+	RF_PROTOCOL_P3I,       /* PilotAware */
+	RF_PROTOCOL_ADSB_1090, /* ADS-B 1090ES */
+	RF_PROTOCOL_ADSB_UAT,  /* ADS-B UAT */
+	RF_PROTOCOL_FANET,     /* Skytraxx */
+	RF_PROTOCOL_APRS,      /* Ham Radio */
+	RF_PROTOCOL_ADSL_860,  /* ADS-L.4.SRD-860 */
+	/* Volunteer contributors are welcome */
+	RF_PROTOCOL_EID,       /* UAS eID */
+	RF_PROTOCOL_GOTENNA,   /* goTenna Mesh */
+	RF_PROTOCOL_PAW,       /* PilotAware ADS-L over P3I framing */
 };
 
 enum
 {
 	RF_MODULATION_TYPE_2FSK,
 	RF_MODULATION_TYPE_LORA,
-	RF_MODULATION_TYPE_PPM
+	RF_MODULATION_TYPE_LR_FHSS,
+	RF_MODULATION_TYPE_FLRC,
+	RF_MODULATION_TYPE_PPM,
 };
 
 enum
 {
 	RF_PREAMBLE_TYPE_55,
-	RF_PREAMBLE_TYPE_AA
+	RF_PREAMBLE_TYPE_AA,
 };
 
 enum
@@ -55,22 +59,26 @@ enum
 	RF_CHECKSUM_TYPE_GALLAGER,
 	RF_CHECKSUM_TYPE_CRC8_107,
 	RF_CHECKSUM_TYPE_RS,
-	RF_CHECKSUM_TYPE_CRC_MODES
+	RF_CHECKSUM_TYPE_CRC_MODES,
 };
 
 enum
 {
 	RF_BITRATE_100KBPS,
 	RF_BITRATE_38400,
-	RF_BITRATE_1042KBPS
+	RF_BITRATE_1042KBPS,
+	RF_BITRATE_2000KBPS,
 };
 
 enum
 {
-	RF_FREQUENCY_DEVIATION_12_5KHZ,
+	RF_FREQUENCY_DEVIATION_NONE,
+	RF_FREQUENCY_DEVIATION_10KHZ,
+	RF_FREQUENCY_DEVIATION_19_2KHZ,
 	RF_FREQUENCY_DEVIATION_25KHZ,
 	RF_FREQUENCY_DEVIATION_50KHZ,
-	RF_FREQUENCY_DEVIATION_625KHZ
+	RF_FREQUENCY_DEVIATION_312_5KHZ,
+	RF_FREQUENCY_DEVIATION_12_5KHZ,
 };
 
 enum
@@ -78,13 +86,13 @@ enum
 	RF_WHITENING_NONE,
 	RF_WHITENING_MANCHESTER,
 	RF_WHITENING_PN9,
-	RF_WHITENING_NICERF
+	RF_WHITENING_NICERF,
 };
 
 enum
 {
 	RF_PAYLOAD_DIRECT,
-	RF_PAYLOAD_INVERTED
+	RF_PAYLOAD_INVERTED,
 };
 
 enum
@@ -96,13 +104,13 @@ enum
 	RF_RX_BANDWIDTH_SS_166KHZ,
 	RF_RX_BANDWIDTH_SS_200KHZ,
 	RF_RX_BANDWIDTH_SS_250KHZ,
-	RF_RX_BANDWIDTH_SS_1567KHZ
+	RF_RX_BANDWIDTH_SS_1567KHZ,
 };
 
 enum
 {
 	RF_TIMING_INTERVAL,
-	RF_TIMING_2SLOTS_PPS_SYNC
+	RF_TIMING_2SLOTS_PPS_SYNC,
 };
 
 #define RF_MAX_SYNC_WORD_SIZE  8
@@ -135,8 +143,8 @@ typedef struct RF_PROTOCOL {
     uint16_t   air_time;
 
     uint8_t    tm_type;
-    uint16_t   tx_interval_min;
-    uint16_t   tx_interval_max;
+    uint32_t   tx_interval_min;
+    uint32_t   tx_interval_max;
     tslot_t    slot0;
     tslot_t    slot1;
 } rf_proto_desc_t;

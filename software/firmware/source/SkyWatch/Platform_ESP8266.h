@@ -1,6 +1,6 @@
 /*
  * Platform_ESP8266.h
- * Copyright (C) 2020-2021 Linar Yusupov
+ * Copyright (C) 2020-2026 Linar Yusupov
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -30,6 +30,10 @@
 
 #define SerialInput                     Serial
 
+#define Serial_GNSS_In                  Serial
+#define Serial_GNSS_Out                 Serial
+#define SOC_GPIO_PIN_GNSS_PPS           SOC_UNUSED_PIN
+
 #define SOC_A0_VOLTAGE_DIVIDER          (950.0 / 3.2)
 #define SOC_GPIO_PIN_BATTERY            A0
 
@@ -40,6 +44,7 @@ extern ESP8266WebServer server;
 
 #define POWER_SAVING_WIFI_TIMEOUT 300000UL /* 5 minutes */
 
+#define EXCLUDE_ETHERNET
 #define EXCLUDE_RTC
 #define EXCLUDE_TFT
 

@@ -1,32 +1,22 @@
-% ogn2cdb
+# Aircrafts data
 
-# WHERE TO GET UP TO DATE OGN DDB DATA
+The data files are currently generated two times a day at 3 and 15 UTC.
 
-ddb.glidernet.org/download - save as a text file
+Follow [**this link**](https://github.com/lyusupov/SoftRF/actions/workflows/adb.yml) to download a ZIP with these data files.
 
-# OGN2CDB
+<br>
 
-This is a tool for converting the OGN DDB (downloaded as plain text) into the .cdb format (for SoftRF and SkyView).
+<img src="https://raw.githubusercontent.com/lyusupov/SoftRF/master/documents/images/Prime3-37.jpg" width="800">
 
-# USAGE
+<br>
 
-In a Windows command line, type "ogn2cdb filename.txt".  Or, drag and drop the text file onto an icon for the EXE file.  Output will be in "ogn.cdb".
+The file is located in '**Artifacts**' section.
 
-# SOURCE
+> [!IMPORTANT]
+> [Artifact download](https://docs.github.com/en/actions/writing-workflows/choosing-what-your-workflow-does/storing-and-sharing-data-from-a-workflow) is only available for registered GitHub users. Read [this ticket](https://github.com/actions/upload-artifact/issues/51) for more details.
 
-	Author:     Richard James Howe
-	Repository: <https://github.com/howerj/cdb>
+<br>
 
-Adapted for OGN DDB by Moshe Braner.  Empty records are skipped.
+<img src="https://raw.githubusercontent.com/lyusupov/SoftRF/master/documents/images/Prime3-38.jpg" width="800">
 
-The full functionality of the original is retained, e.g.:
-
-**-c**  *file.cdb* : run in create mode
-
-**-d**  *file.cdb* : dump the database
-
-**-s**  *file.cdb* : print statistics about the database
-
-**-V**  *file.cdb* : validate database
-
-**-q**  *file.cdb key record-number* : query the database for a key, with an optional record
+<br>

@@ -1,6 +1,6 @@
 /*
  * View_IMU_EPD.cpp
- * Copyright (C) 2022 Linar Yusupov
+ * Copyright (C) 2022-2026 Linar Yusupov
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -16,25 +16,22 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
-// this is modified from v1.1.
-
 #include "../system/SoC.h"
+
+#if !defined(EXCLUDE_IMU)
+float IMU_g = 0;
+#endif /* EXCLUDE_IMU */
 
 #if defined(USE_EPAPER)
 
 #include "../driver/EPD.h"
 
-#include <gfxfont.h>
-#include <Fonts/FreeMonoBold24pt7b.h>
-#include <Fonts/FreeMonoBold12pt7b.h>
-
-float IMU_g = 0;
-
 static const char G_load_text[] = "G-load";
 
 void EPD_imu_setup()
 {
-  if (hw_info.imu != IMU_NONE) {
+  if (hw_info.imu != IMU_NONE &&
+      hw_info.imu != IMU_BHI260AP /* TODO */) {
     EPD_pages_mask |= (1 << VIEW_MODE_IMU);
   }
 }

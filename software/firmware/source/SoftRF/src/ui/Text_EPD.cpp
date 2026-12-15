@@ -1,6 +1,6 @@
 /*
  * View_Text_EPD.cpp
- * Copyright (C) 2019-2022 Linar Yusupov
+ * Copyright (C) 2019-2026 Linar Yusupov
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -16,10 +16,7 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
-// this is modified from v1.1.
-
 #include "../system/SoC.h"
-#include "../system/Time.h"
 
 #if defined(USE_EPAPER)
 
@@ -28,7 +25,7 @@
 #include <TimeLib.h>
 
 #include "../TrafficHelper.h"
-#include "../driver/Settings.h"
+#include "../driver/EEPROM.h"
 #include "../protocol/data/NMEA.h"
 #include "../protocol/data/GDL90.h"
 #include "../driver/GNSS.h"
@@ -37,53 +34,45 @@
 #include <protocol.h>
 #include "../protocol/radio/Legacy.h"
 
-#include <gfxfont.h>
-#include <Fonts/FreeMonoBold12pt7b.h>
+const char *EPD_Aircraft_Type[] = {
+  [AIRCRAFT_TYPE_UNKNOWN]    = "Unknown",
+  [AIRCRAFT_TYPE_GLIDER]     = "Glider",
+  [AIRCRAFT_TYPE_TOWPLANE]   = "Towplane",
+  [AIRCRAFT_TYPE_HELICOPTER] = "Helicopter",
+  [AIRCRAFT_TYPE_PARACHUTE]  = "Parachute",
+  [AIRCRAFT_TYPE_DROPPLANE]  = "Dropplane",
+  [AIRCRAFT_TYPE_HANGGLIDER] = "Hangglider",
+  [AIRCRAFT_TYPE_PARAGLIDER] = "Paraglider",
+  [AIRCRAFT_TYPE_POWERED]    = "Powered",
+  [AIRCRAFT_TYPE_JET]        = "Jet",
+#if defined(EXCLUDE_AIR7)
+  [AIRCRAFT_TYPE_UFO]        = "UFO",
+#else
+  [AIRCRAFT_TYPE_GYROCOPTER] = "Gyrocopter",
+#endif /* EXCLUDE_AIR7 */
+  [AIRCRAFT_TYPE_BALLOON]    = "Balloon",
+  [AIRCRAFT_TYPE_ZEPPELIN]   = "Zeppelin",
+  [AIRCRAFT_TYPE_UAV]        = "UAV",
+#if defined(EXCLUDE_AIR7)
+  [AIRCRAFT_TYPE_RESERVED]   = "Reserved",
+#else
+  [AIRCRAFT_TYPE_AIRFIELD]   = "Airfield",
+#endif /* EXCLUDE_AIR7 */
+  [AIRCRAFT_TYPE_STATIC]     = "Static"
+};
 
 static int EPD_current = 1;
-
-enum {
-   STATE_TVIEW_NONE,
-   STATE_TVIEW_TEXT,
-   STATE_TVIEW_NOFIX,
-   STATE_TVIEW_NODATA,
-   STATE_TVIEW_NOTRAFFIC
-};
-
-static int view_state_curr = STATE_TVIEW_NONE;
-static int view_state_prev = STATE_TVIEW_NONE;
-
-const char *aircraft_type_lbl[] = {
-  [AIRCRAFT_TYPE_UNKNOWN]    = "--",
-  [AIRCRAFT_TYPE_GLIDER]     = "GL",
-  [AIRCRAFT_TYPE_TOWPLANE]   = "TP",
-  [AIRCRAFT_TYPE_HELICOPTER] = "HC",
-  [AIRCRAFT_TYPE_PARACHUTE]  = "PC",
-  [AIRCRAFT_TYPE_DROPPLANE]  = "DP",
-  [AIRCRAFT_TYPE_HANGGLIDER] = "HG",
-  [AIRCRAFT_TYPE_PARAGLIDER] = "PG",
-  [AIRCRAFT_TYPE_POWERED]    = "PP",
-  [AIRCRAFT_TYPE_JET]        = "JT",
-  [AIRCRAFT_TYPE_UFO]        = "UF",
-  [AIRCRAFT_TYPE_BALLOON]    = "BL",
-  [AIRCRAFT_TYPE_ZEPPELIN]   = "ZP",
-  [AIRCRAFT_TYPE_UAV]        = "DR",
-  [AIRCRAFT_TYPE_RESERVED]   = "--",
-  [AIRCRAFT_TYPE_STATIC]     = "ST",
-  [AIRCRAFT_TYPE_WINCH]      = "WI"
-};
+static int prev_j      = 0;
 
 static void EPD_Draw_Text()
 {
-  static int prev_j=0;
-  int i;
   int j=0;
   int bearing;
   char info_line [TEXT_VIEW_LINE_LENGTH];
   char id_text   [TEXT_VIEW_LINE_LENGTH];
 
-  for (i=0; i < MAX_TRACKING_OBJECTS; i++) {
-    if (Container[i].addr && (OurTime - Container[i].timestamp) <= EPD_EXPIRATION_TIME) {
+  for (int i=0; i < MAX_TRACKING_OBJECTS; i++) {
+    if (Container[i].addr && (now() - Container[i].timestamp) <= EPD_EXPIRATION_TIME) {
 
       traffic_by_dist[j].fop = &Container[i];
       traffic_by_dist[j].distance = Container[i].distance;
@@ -97,7 +86,6 @@ static void EPD_Draw_Text()
 #else
   if (j > 0) {
 #endif
-    uint8_t db;
     const char *u_dist, *u_alt, *u_spd;
     float disp_dist;
     int   disp_alt, disp_spd;
@@ -112,20 +100,20 @@ static void EPD_Draw_Text()
       }
     }
     prev_j = j;
-    i = EPD_current - 1;
 
-    bearing = (int) traffic_by_dist[i].fop->bearing;
+    bearing = (int) traffic_by_dist[EPD_current - 1].fop->bearing;
 
     /* This bearing is always relative to current ground track */
 //  if (ui->orientation == DIRECTION_TRACK_UP) {
       bearing -= ThisAircraft.course;
 //  }
 
-    if (bearing < 0)
+    if (bearing < 0) {
       bearing += 360;
+    }
 
     int oclock = ((bearing + 15) % 360) / 30;
-    float RelativeVertical = traffic_by_dist[i].fop->altitude -
+    float RelativeVertical = traffic_by_dist[EPD_current - 1].fop->altitude -
                                 ThisAircraft.altitude;
 
     switch (ui->units)
@@ -134,47 +122,62 @@ static void EPD_Draw_Text()
       u_dist = "nm";
       u_alt  = "f";
       u_spd  = "kts";
-      disp_dist = (traffic_by_dist[i].distance * _GPS_MILES_PER_METER) /
+      disp_dist = (traffic_by_dist[EPD_current - 1].distance * _GPS_MILES_PER_METER) /
                   _GPS_MPH_PER_KNOT;
       disp_alt  = abs((int) (RelativeVertical * _GPS_FEET_PER_METER));
-      disp_spd  = traffic_by_dist[i].fop->speed;
+      disp_spd  = traffic_by_dist[EPD_current - 1].fop->speed;
       break;
     case UNITS_MIXED:
       u_dist = "km";
       u_alt  = "f";
       u_spd  = "kph";
-      disp_dist = traffic_by_dist[i].distance / 1000.0;
+      disp_dist = traffic_by_dist[EPD_current - 1].distance / 1000.0;
       disp_alt  = abs((int) (RelativeVertical * _GPS_FEET_PER_METER));
-      disp_spd  = traffic_by_dist[i].fop->speed * _GPS_KMPH_PER_KNOT;
+      disp_spd  = traffic_by_dist[EPD_current - 1].fop->speed * _GPS_KMPH_PER_KNOT;
       break;
     case UNITS_METRIC:
     default:
       u_dist = "km";
       u_alt  = "m";
       u_spd  = "kph";
-      disp_dist = traffic_by_dist[i].distance / 1000.0;
+      disp_dist = traffic_by_dist[EPD_current - 1].distance / 1000.0;
       disp_alt  = abs((int) RelativeVertical);
-      disp_spd  = traffic_by_dist[i].fop->speed * _GPS_KMPH_PER_KNOT;
+      disp_spd  = traffic_by_dist[EPD_current - 1].fop->speed * _GPS_KMPH_PER_KNOT;
       break;
     }
 
-    uint8_t acft_type = traffic_by_dist[i].fop->aircraft_type;
-    if (acft_type > AIRCRAFT_TYPE_STATIC)  acft_type = AIRCRAFT_TYPE_UNKNOWN;
-    uint32_t hexid = traffic_by_dist[i].fop->addr;
-    if (ui->epdidpref == ID_TYPE) {
-      strncpy(id_text, Aircraft_Type[acft_type], sizeof(id_text));
-    } else if (ui->epdidpref == ID_HEX) {
-      snprintf(id_text, sizeof(id_text), "%s: %06X", aircraft_type_lbl[acft_type], hexid);
+    if (ui->idpref == ID_TYPE) {
+      uint8_t acft_type = traffic_by_dist[EPD_current - 1].fop->aircraft_type;
+      acft_type = acft_type > AIRCRAFT_TYPE_STATIC ? AIRCRAFT_TYPE_UNKNOWN : acft_type;
+      strncpy(id_text, EPD_Aircraft_Type[acft_type], sizeof(id_text));
     } else {
-      if (!(SoC->ADB_ops && SoC->ADB_ops->query(DB_OGN, hexid, id_text, sizeof(id_text)))) {
-        snprintf(id_text, sizeof(id_text), "%s: %06X", aircraft_type_lbl[acft_type], hexid);
+      uint32_t id = traffic_by_dist[EPD_current - 1].fop->addr;
+
+      if (!(SoC->ADB_ops && SoC->ADB_ops->query(DB_OGN, id, id_text, sizeof(id_text)))) {
+        snprintf(id_text, sizeof(id_text), "ID: %06X", id);
       }
     }
 
     display->setFont(&FreeMonoBold12pt7b);
 
     {
-      uint16_t x = 20;
+      uint16_t x;
+
+      switch (hw_info.display)
+      {
+#if defined(EPD_ASPECT_RATIO_2C1)
+        case DISPLAY_EPD_2_13:
+          x = 50;
+          break;
+#endif /* EPD_ASPECT_RATIO_2C1 */
+#if defined(EPD_ASPECT_RATIO_1C1)
+        case DISPLAY_EPD_1_54:
+#endif /* EPD_ASPECT_RATIO_1C1 */
+        default:
+          x = 20;
+          break;
+      }
+
       uint16_t y = 0;
 
       int16_t  tbx, tby;
@@ -184,17 +187,37 @@ static void EPD_Draw_Text()
 
 //      Serial.println();
 
-      //snprintf(info_line, sizeof(info_line), "Traffic %d/%d", EPD_current, j);
-      int rssi = traffic_by_dist[i].fop->rssi;
-      snprintf(info_line, sizeof(info_line), "%d/%d RSSI%s%d",
-          EPD_current, j, (rssi < -99 ? "" : " "), rssi);
+      snprintf(info_line, sizeof(info_line), "Traffic %d/%d", EPD_current, j);
       display->getTextBounds(info_line, 0, 0, &tbx, &tby, &tbw, &tbh);
       y += tbh;
+
+#if defined(EPD_ASPECT_RATIO_2C1)
+      if (display->epd2.panel == GxEPD2::DEPG0213BN ||
+          display->epd2.panel == GxEPD2::GDEM0213B74) {
+        if (display->height() == 128) {
+          if (display->getRotation() == ROTATE_270 ) { y -= 6; }
+        }
+      }
+#endif /* EPD_ASPECT_RATIO_2C1 */
+
       display->setCursor(x, y);
       display->print(info_line);
 //      Serial.println(info_line);
 
-      y += TEXT_VIEW_LINE_SPACING;
+      switch (hw_info.display)
+      {
+#if defined(EPD_ASPECT_RATIO_2C1)
+        case DISPLAY_EPD_2_13:
+          y += 5;
+          break;
+#endif /* EPD_ASPECT_RATIO_2C1 */
+#if defined(EPD_ASPECT_RATIO_1C1)
+        case DISPLAY_EPD_1_54:
+#endif /* EPD_ASPECT_RATIO_1C1 */
+        default:
+          y += TEXT_VIEW_LINE_SPACING;
+          break;
+      }
 
       if (oclock == 0) {
         strcpy(info_line, "   ahead");
@@ -207,7 +230,20 @@ static void EPD_Draw_Text()
       display->print(info_line);
 //      Serial.println(info_line);
 
-      y += TEXT_VIEW_LINE_SPACING;
+      switch (hw_info.display)
+      {
+#if defined(EPD_ASPECT_RATIO_2C1)
+        case DISPLAY_EPD_2_13:
+          y += 5;
+          break;
+#endif /* EPD_ASPECT_RATIO_2C1 */
+#if defined(EPD_ASPECT_RATIO_1C1)
+        case DISPLAY_EPD_1_54:
+#endif /* EPD_ASPECT_RATIO_1C1 */
+        default:
+          y += TEXT_VIEW_LINE_SPACING;
+          break;
+      }
 
       snprintf(info_line, sizeof(info_line), "%4.1f %s out", disp_dist, u_dist);
       display->getTextBounds(info_line, 0, 0, &tbx, &tby, &tbw, &tbh);
@@ -216,7 +252,20 @@ static void EPD_Draw_Text()
       display->print(info_line);
 //      Serial.println(info_line);
 
-      y += TEXT_VIEW_LINE_SPACING;
+      switch (hw_info.display)
+      {
+#if defined(EPD_ASPECT_RATIO_2C1)
+        case DISPLAY_EPD_2_13:
+          y += 5;
+          break;
+#endif /* EPD_ASPECT_RATIO_2C1 */
+#if defined(EPD_ASPECT_RATIO_1C1)
+        case DISPLAY_EPD_1_54:
+#endif /* EPD_ASPECT_RATIO_1C1 */
+        default:
+          y += TEXT_VIEW_LINE_SPACING;
+          break;
+      }
 
       snprintf(info_line, sizeof(info_line), "%4d %s ", disp_alt, u_alt);
 
@@ -225,7 +274,7 @@ static void EPD_Draw_Text()
       } else if ((int) RelativeVertical < -50) {
         strcat(info_line, "below");
       } else {
-        strcpy(info_line, "  same alt."); 
+        strcpy(info_line, "  same alt.");
       }
 
       display->getTextBounds(info_line, 0, 0, &tbx, &tby, &tbw, &tbh);
@@ -234,26 +283,51 @@ static void EPD_Draw_Text()
       display->print(info_line);
 //      Serial.println(info_line);
 
-      y += TEXT_VIEW_LINE_SPACING;
+      switch (hw_info.display)
+      {
+#if defined(EPD_ASPECT_RATIO_2C1)
+        case DISPLAY_EPD_2_13:
+          char tmp_buf[20];
 
-      snprintf(info_line, sizeof(info_line), "CoG %3d deg",
-               (int) traffic_by_dist[i].fop->course);
-      display->getTextBounds(info_line, 0, 0, &tbx, &tby, &tbw, &tbh);
-      y += tbh;
-      display->setCursor(x, y);
-      display->print(info_line);
-//      Serial.println(info_line);
+//          y += 5;
 
-      y += TEXT_VIEW_LINE_SPACING;
+          snprintf(tmp_buf, sizeof(tmp_buf), "CoG %3d GS %3d %s",
+                   (int) traffic_by_dist[EPD_current - 1].fop->course,
+                   disp_spd, u_spd);
+          display->getTextBounds(tmp_buf, 0, 0, &tbx, &tby, &tbw, &tbh);
+          y += tbh;
+          display->setCursor(0, y);
+          display->print(tmp_buf);
 
-      snprintf(info_line, sizeof(info_line), "GS  %3d %s", disp_spd, u_spd);
-      display->getTextBounds(info_line, 0, 0, &tbx, &tby, &tbw, &tbh);
-      y += tbh;
-      display->setCursor(x, y);
-      display->print(info_line);
-//      Serial.println(info_line);
+//          y += 5;
+          break;
+#endif /* EPD_ASPECT_RATIO_2C1 */
+#if defined(EPD_ASPECT_RATIO_1C1)
+        case DISPLAY_EPD_1_54:
+#endif /* EPD_ASPECT_RATIO_1C1 */
+        default:
+          y += TEXT_VIEW_LINE_SPACING;
 
-      y += TEXT_VIEW_LINE_SPACING;
+          snprintf(info_line, sizeof(info_line), "CoG %3d deg",
+                   (int) traffic_by_dist[EPD_current - 1].fop->course);
+          display->getTextBounds(info_line, 0, 0, &tbx, &tby, &tbw, &tbh);
+          y += tbh;
+          display->setCursor(x, y);
+          display->print(info_line);
+//        Serial.println(info_line);
+
+          y += TEXT_VIEW_LINE_SPACING;
+
+          snprintf(info_line, sizeof(info_line), "GS  %3d %s", disp_spd, u_spd);
+          display->getTextBounds(info_line, 0, 0, &tbx, &tby, &tbw, &tbh);
+          y += tbh;
+          display->setCursor(x, y);
+          display->print(info_line);
+//        Serial.println(info_line);
+
+          y += TEXT_VIEW_LINE_SPACING;
+          break;
+      }
 
       display->getTextBounds(id_text, 0, 0, &tbx, &tby, &tbw, &tbh);
       y += tbh;
@@ -301,18 +375,20 @@ void EPD_text_loop()
 
 void EPD_text_next()
 {
-  if (EPD_current < MAX_TRACKING_OBJECTS)
+  if (EPD_current < MAX_TRACKING_OBJECTS) {
     EPD_current++;
-  else
+  } else {
     EPD_current = 1;
+  }
 }
 
 void EPD_text_prev()
 {
-  if (EPD_current > 1)
+  if (EPD_current > 1) {
     EPD_current--;
-  else
+  } else {
     EPD_current = MAX_TRACKING_OBJECTS;
+  }
 }
 
 #endif /* USE_EPAPER */

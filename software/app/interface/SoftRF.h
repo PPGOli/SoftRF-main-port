@@ -1,6 +1,6 @@
 /*
  * SoftRF.h
- * Copyright (C) 2019-2021 Linar Yusupov
+ * Copyright (C) 2019-2026 Linar Yusupov
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -60,8 +60,8 @@
 
   Version:        1
   Mode:           Normal, UAV
-  Protocol:       Legacy, OGNTP, P3I, FANET
-  Band:           EU, US/CA, AU, NZ, RU, CN, UK, IN
+  Protocol:       Legacy, OGNTP, P3I, FANET, UAT, 1090ES, PRoL
+  Band:           EU, US/CA, AU, NZ, RU, CN, UK, IN, IL, KR
   Aircraft:       Glider, Towplane, Powered, Helicopter, UAV, Hangglider,
                   Paraglider, Balloon, Static
   Alarm:          None, Distance, Vector
@@ -140,21 +140,23 @@ enum
 	SOFTRF_PROTOCOL_ADSB_1090, /* ADS-B 1090ES */
 	SOFTRF_PROTOCOL_ADSB_UAT,  /* ADS-B UAT */
 	SOFTRF_PROTOCOL_FANET,     /* Skytraxx */
+	SOFTRF_PROTOCOL_APRS,      /* Ham's 'classic' APRS and 'APRS over LoRa' */
+	SOFTRF_PROTOCOL_ADSL_860,  /* ADS-L.4.SRD-860 */
 	/* Volunteer contributors are welcome */
 	SOFTRF_PROTOCOL_EID,       /* UAS eID */
-	SOFTRF_PROTOCOL_GOTENNA    /* goTenna Mesh */
+	SOFTRF_PROTOCOL_GOTENNA,   /* goTenna Mesh */
 };
 
 enum
 {
-	SOFTRF_BAND_AUTO = 0,
+	SOFTRF_BAND_AUTO = 0, /* Deprecated - treated as EU */
 	SOFTRF_BAND_EU   = 1, /* 868.4 MHz band */
 	SOFTRF_BAND_US   = 2, /* 915 MHz band */
 	SOFTRF_BAND_AU   = 3, /* 921 MHz band */
 	SOFTRF_BAND_NZ   = 4, /* 869.250 MHz band */
 	SOFTRF_BAND_RU   = 5, /* 868.8 MHz band */
 	SOFTRF_BAND_CN   = 6, /* 470 MHz band */
-	SOFTRF_BAND_UK   = 7, /* 869.52 MHz band */
+	SOFTRF_BAND_UK   = 7, /* 869.52 MHz band. Deprecated - treated as EU */
 	SOFTRF_BAND_IN   = 8, /* 866.0 MHz band */
 	SOFTRF_BAND_IL   = 9, /* 916.2 MHz band */
 	SOFTRF_BAND_KR   = 10 /* 920.9 MHz band */
@@ -353,7 +355,8 @@ enum
 	SKYVIEW_MODE_RADAR,
 	SKYVIEW_MODE_TEXT,
 	SKYVIEW_MODE_BARO,
-	SKYVIEW_MODE_TIME
+	SKYVIEW_MODE_TIME,
+	SKYVIEW_MODE_IMU,
 };
 
 /*
@@ -445,5 +448,104 @@ enum
 	SKYVIEW_ROTATE_180,
 	SKYVIEW_ROTATE_270
 };
+
+/* ------------------------------------------------------------------------- */
+
+/*
+ * PART 3. SoftRF 'security' message.
+ */
+
+/*
+
+  APPLICABLE
+  ----------
+
+  FIRMWARE: 1.1 or newer
+  MODEL(S): Badge Edition
+            Uni Edition
+            Lego Edition
+            Prime Edition Mark II
+
+  TO RETREIVE SETTINGS
+  --------------------
+
+  Query:    "$PSRFS,?*57"
+
+  Response: "$PSRFS,<version>,<IGC key>*<checksum><CR><LF>"
+
+  TO APPLY SETTINGS
+  -----------------
+
+  Sentence: "$PSRFS,1,<IGC key>*<checksum><CR><LF>"
+
+  Response: dump of new settings followed by system restart
+
+  EXAMPLE OF NMEA SENTENCE
+  ------------------------
+
+  $PSRFS,1,00000000000000000000000000000000*75
+
+  LIST OF SETTINGS AVAILABLE
+  --------------------------
+
+  Version:        1
+  IGC key:        128-bit HEX integer
+
+  RECOMMENDED DEFAULT SETTINGS
+  ----------------------------
+
+  IGC key:        00000000000000000000000000000000
+
+  OTHER INFORMATION
+  -----------------
+
+  https://github.com/lyusupov/SoftRF/wiki/Dongle-settings
+  https://github.com/lyusupov/SoftRF/wiki/Settings
+
+ */
+
+/* ------------------------------------------------------------------------- */
+
+/*
+ * PART 4. SoftRF 'heartbeat' message.
+ */
+
+/*
+
+  Sentence: "$PSRFH,
+                    <device ID>,<protocol>,<RX packets>,<TX packets>,
+                    <battery voltage>*<checksum><CR><LF>"
+
+  APPLICABLE
+  ----------
+
+  FIRMWARE: 1.1 or newer
+  MODEL(S): Dongle Edition
+            Uni Edition
+            Mini Edition
+            Academy Edition
+            Lego Edition
+            ES Edition
+
+  DESCRIPTION
+  -----------
+
+  Device ID:       24-bit HEX integer unique ident of SoftRF device
+  Protocol:        integer (Legacy, OGNTP, P3I, FANET, UAT, 1090ES)
+  RX packets:      integer
+  TX packets:      integer
+  Battery voltage: in centi-Volt units (0.01 V)
+
+  EXAMPLE OF NMEA SENTENCE
+  ------------------------
+
+  $PSRFH,AABBCC,1,0,0,370*76
+
+  INTERVAL
+  --------
+
+  1 second
+
+ */
 
 #endif /* SOFTRF_H */

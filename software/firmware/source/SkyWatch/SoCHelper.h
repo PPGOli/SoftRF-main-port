@@ -1,6 +1,6 @@
 /*
  * SoCHelper.h
- * Copyright (C) 2019-2021 Linar Yusupov
+ * Copyright (C) 2019-2026 Linar Yusupov
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -24,17 +24,19 @@
 #include "SkyWatch.h"
 #include "Platform_ESP8266.h"
 #include "Platform_ESP32.h"
-#include "BluetoothHelper.h"
+#include "Platform_RP2XXX.h"
 
 typedef struct SoC_ops_struct {
   uint8_t id;
   const char name[16];
   void (*setup)();
+  void (*post_init)();
   void (*loop)();
   void (*fini)();
   void (*reset)();
   void (*sleep_ms)(int);
   uint32_t (*getChipId)();
+  uint32_t (*getFreeHeap)();
   bool (*EEPROM_begin)(size_t);
   void (*WiFi_set_param)(int, int);
   bool (*WiFi_hostname)(String);
@@ -58,7 +60,8 @@ typedef struct SoC_ops_struct {
   void (*WDT_setup)();
   void (*WDT_fini)();
   void (*Service_Mode)(boolean);
-  Bluetooth_ops_t *Bluetooth;
+  IODev_ops_t *Bluetooth_ops;
+  IODev_ops_t *USB_ops;
 } SoC_ops_t;
 
 enum
@@ -66,9 +69,31 @@ enum
 	SOC_NONE,
 	SOC_ESP8266,
 	SOC_ESP32,
+	SOC_ESP32S2,
+	SOC_ESP32S3,
+	SOC_ESP32S31,
+	SOC_ESP32C2,
+	SOC_ESP32C3,
+	SOC_ESP32C5,
+	SOC_ESP32C6,
+	SOC_ESP32H2,
+	SOC_ESP32P4,
 	SOC_RPi,
-	SOC_CC13XX,
-	SOC_STM32
+	SOC_CC13X0,
+	SOC_CC13X2,
+	SOC_STM32,
+	SOC_PSOC4,
+	SOC_NRF52,
+	SOC_LPC43,
+	SOC_SAMD,
+	SOC_AVR,
+	SOC_ASR66,
+	SOC_RP2040,
+	SOC_RP2350_ARM,
+	SOC_RP2350_RISC,
+	SOC_RA4M1,
+	SOC_EFR32,
+	SOC_CH32
 };
 
 extern const SoC_ops_t *SoC;
@@ -81,11 +106,32 @@ extern const SoC_ops_t ESP32_ops;
 #if defined(RASPBERRY_PI)
 extern const SoC_ops_t RPi_ops;
 #endif
-#if defined(ENERGIA_ARCH_CC13XX)
+#if defined(ENERGIA_ARCH_CC13XX) || defined(ENERGIA_ARCH_CC13X2)
 extern const SoC_ops_t CC13XX_ops;
 #endif
 #if defined(ARDUINO_ARCH_STM32)
 extern const SoC_ops_t STM32_ops;
+#endif
+#if defined(__ASR6501__) || defined(ARDUINO_ARCH_ASR650X)
+extern const SoC_ops_t PSoC4_ops;
+#endif
+#if defined(ARDUINO_ARCH_NRF52)
+extern const SoC_ops_t nRF52_ops;
+#endif
+#if defined(HACKRF_ONE)
+extern const SoC_ops_t LPC43_ops;
+#endif
+#if defined(ARDUINO_ARCH_SAMD)
+extern const SoC_ops_t SAMD_ops;
+#endif
+#if defined(ARDUINO_ARCH_AVR)
+extern const SoC_ops_t AVR_ops;
+#endif
+#if defined(ARDUINO_ARCH_ASR6601)
+extern const SoC_ops_t ASR66_ops;
+#endif
+#if defined(ARDUINO_ARCH_RP2040) || defined(ARDUINO_ARCH_RP2350)
+extern const SoC_ops_t RP2xxx_ops;
 #endif
 
 byte SoC_setup(void);

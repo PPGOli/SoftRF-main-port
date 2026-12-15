@@ -1,6 +1,6 @@
 /*
  * GDL90Helper.cpp
- * Copyright (C) 2019-2022 Linar Yusupov
+ * Copyright (C) 2019-2026 Linar Yusupov
  *
  *
  * This program is free software: you can redistribute it and/or modify
@@ -144,7 +144,7 @@ static void GDL90_Parse_Character(char c)
         fo.longitude   = gdl_traffic.longitude;
         fo.altitude    = gdl_traffic.altitude  / _GPS_FEET_PER_METER;
 
-        fo.alarm_level = gdl_traffic.trafficAlertStatus == TRAFFIC_ALERT ?
+        fo.AlarmLevel  = gdl_traffic.trafficAlertStatus == TRAFFIC_ALERT ?
                                             ALARM_LEVEL_LOW : ALARM_LEVEL_NONE;
         fo.Track       = gdl_traffic.trackOrHeading;           // degrees
         fo.ClimbRate   = gdl_traffic.verticalVelocity/ (_GPS_FEET_PER_METER * 60.0);
@@ -189,7 +189,7 @@ static void GDL90_Parse_Character(char c)
           ThisAircraft.altitude  = geo_altitude.ownshipGeoAltitude / _GPS_FEET_PER_METER;
         }
 
-        ThisAircraft.alarm_level = ownship.trafficAlertStatus == TRAFFIC_ALERT ?
+        ThisAircraft.AlarmLevel  = ownship.trafficAlertStatus == TRAFFIC_ALERT ?
                                             ALARM_LEVEL_LOW : ALARM_LEVEL_NONE;
         ThisAircraft.Track       = ownship.trackOrHeading;           // degrees
         ThisAircraft.ClimbRate   = ownship.verticalVelocity/ (_GPS_FEET_PER_METER * 60.0);
@@ -214,7 +214,7 @@ void GDL90_setup()
 
     switch (settings->connection)
     {
-    case CON_SERIAL:
+    case CON_SERIAL_MAIN:
       uint32_t SerialBaud;
 
       switch (settings->baudrate)
@@ -247,8 +247,13 @@ void GDL90_setup()
       break;
     case CON_BLUETOOTH_SPP:
     case CON_BLUETOOTH_LE:
-      if (SoC->Bluetooth) {
-        SoC->Bluetooth->setup();
+      if (SoC->Bluetooth_ops) {
+        SoC->Bluetooth_ops->setup();
+      }
+      break;
+    case CON_USB:
+      if (SoC->USB_ops) {
+        SoC->USB_ops->setup();
       }
       break;
     case CON_NONE:
@@ -257,65 +262,8 @@ void GDL90_setup()
       break;
     }
 
-    switch (settings->bridge)
-    {
-    case BRIDGE_BT_SPP:
-    case BRIDGE_BT_LE:
-      if (SoC->Bluetooth) {
-        SoC->Bluetooth->setup();
-      }
-      break;
-    default:
-      break;
-    }
-
     GDL90_HeartBeat_TimeMarker = GDL90_Data_TimeMarker = millis();
   }
-}
-
-void GDL90_bridge_send(char *buf, int len)
-{
-    if (settings->bridge == BRIDGE_UDP) {
-        WiFi_Transmit_UDP(buf, (size_t) len);
-    } else if (settings->bridge == BRIDGE_TCP) {
-        // tbd
-    } else if (settings->bridge == BRIDGE_BT_SPP
-            || settings->bridge == BRIDGE_BT_LE) {
-        if (SoC->Bluetooth) {
-            SoC->Bluetooth->write((uint8_t *) buf, (size_t) len);
-        }
-    } else if (settings->bridge == BRIDGE_SERIAL) {
-        buf[len] = '\0';
-        Serial.print(buf);   // this will look ugly?
-    }
-}
-
-void GDL90_bridge_buffer(char c)
-{
-    static char buf[128+2];
-    static int n = 0;
-
-    if (settings->bridge == BRIDGE_NONE)
-        return;
-
-    if (n == 0 && c != 0x7E)
-        return;
-
-    if (n < 5 && c == 0x7E)
-        n = 0;
-
-    buf[n++] = c;
-
-    if (n < 6)
-        return;
-
-    if (c == 0x7E) {
-        GDL90_bridge_send(buf, n);
-        n = 0;
-    }
-
-    if (n >= 128)
-        n = 0;
 }
 
 void GDL90_loop()
@@ -324,21 +272,21 @@ void GDL90_loop()
 
   switch (settings->connection)
   {
-  case CON_SERIAL:
+  case CON_SERIAL_MAIN:
     while (SerialInput.available() > 0) {
       char c = SerialInput.read();
-      GDL90_bridge_buffer(c);
+//      Serial.print(c);
       GDL90_Parse_Character(c);
       GDL90_Data_TimeMarker = millis();
     }
     /* read data from microUSB port */
-#if !defined(RASPBERRY_PI)
+#if !defined(RASPBERRY_PI) && !defined(LUCKFOX_LYRA)
     if (Serial != SerialInput)
 #endif
     {
       while (Serial.available() > 0) {
         char c = Serial.read();
-        GDL90_bridge_buffer(c);
+//        Serial.print(c);
         GDL90_Parse_Character(c);
         GDL90_Data_TimeMarker = millis();
       }
@@ -348,25 +296,28 @@ void GDL90_loop()
     size = SoC->WiFi_Receive_UDP((uint8_t *) UDPpacketBuffer, sizeof(UDPpacketBuffer));
     if (size > 0) {
       for (size_t i=0; i < size; i++) {
-        char c = UDPpacketBuffer[i];
-        if (settings->bridge == BRIDGE_SERIAL)
-            GDL90_bridge_buffer(c);   // only output complete sentences
-        else
-            Serial.print(c);          // as received, unfiltered
-        GDL90_Parse_Character(c);
+//        Serial.print(UDPpacketBuffer[i]);
+        GDL90_Parse_Character(UDPpacketBuffer[i]);
       }
       GDL90_Data_TimeMarker = millis();
     }
     break;
   case CON_BLUETOOTH_SPP:
   case CON_BLUETOOTH_LE:
-    if (SoC->Bluetooth) {
-      while (SoC->Bluetooth->available() > 0) {
-        char c = SoC->Bluetooth->read();
-        if (settings->bridge == BRIDGE_SERIAL)
-            GDL90_bridge_buffer(c);
-        else
-            Serial.print(c);
+    if (SoC->Bluetooth_ops) {
+      while (SoC->Bluetooth_ops->available() > 0) {
+        char c = SoC->Bluetooth_ops->read();
+//        Serial.print(c);
+        GDL90_Parse_Character(c);
+        GDL90_Data_TimeMarker = millis();
+      }
+    }
+    break;
+  case CON_USB:
+    if (SoC->USB_ops) {
+      while (SoC->USB_ops->available() > 0) {
+        char c = SoC->USB_ops->read();
+//        Serial.print(c);
         GDL90_Parse_Character(c);
         GDL90_Data_TimeMarker = millis();
       }

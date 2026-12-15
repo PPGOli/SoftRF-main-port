@@ -13,16 +13,26 @@
 
 #if !defined(ESP8266) && !defined(ESP32) && \
     !defined(ENERGIA_ARCH_CC13XX) && !defined(ENERGIA_ARCH_CC13X2) && \
-    !defined(__ASR6501__) && !defined(ARDUINO_ARCH_STM32)
+    !defined(__ASR6501__) && !defined(ARDUINO_ARCH_STM32) && \
+    !defined(ARDUINO_ARCH_ASR650X) && !defined(ARDUINO_ARCH_RENESAS) && \
+    !defined(ARDUINO_ARCH_SILABS)
 static unsigned int crc_table[256];
 #else
-#if defined(ESP8266) || defined(ESP32) || defined(__ASR6501__)
+#if defined(ESP8266) || defined(ESP32) || defined(__ASR6501__) || \
+    defined(ARDUINO_ARCH_ASR650X)
 #include <pgmspace.h>
 #endif
 
-#if defined(ENERGIA_ARCH_CC13XX) || defined(ENERGIA_ARCH_CC13X2) || \
-    defined(ARDUINO_ARCH_STM32)
+#if defined(ENERGIA_ARCH_CC13XX) || defined(ENERGIA_ARCH_CC13X2)  || \
+    defined(ARDUINO_ARCH_STM32)  || defined(ARDUINO_ARCH_RENESAS)
 #include <avr/pgmspace.h>
+#endif
+
+#if defined(ARDUINO_ARCH_SILABS)
+#ifndef PROGMEM
+#define PROGMEM
+#endif
+#define pgm_read_dword(addr) (*(const unsigned long *)(addr))
 #endif
 
 static const unsigned int crc_table[256] PROGMEM = 
@@ -75,7 +85,9 @@ unsigned int modes_crc(unsigned char *buf, size_t  len)
 	for (rem = 0, i = len; i > 0; --i) {
 #if !defined(ESP8266) && !defined(ESP32) && \
     !defined(ENERGIA_ARCH_CC13XX) && !defined(ENERGIA_ARCH_CC13X2) && \
-    !defined(__ASR6501__) && !defined(ARDUINO_ARCH_STM32)
+    !defined(__ASR6501__) && !defined(ARDUINO_ARCH_STM32) && \
+    !defined(ARDUINO_ARCH_ASR650X) && !defined(ARDUINO_ARCH_RENESAS) && \
+    !defined(ARDUINO_ARCH_SILABS)
 		rem = ((rem & 0x00ffff) << 8) ^ crc_table[*buf++ ^ ((rem & 0xff0000) >> 16)];
 #else
 		rem = ((rem & 0x00ffff) << 8) ^ pgm_read_dword(&crc_table[*buf++ ^ ((rem & 0xff0000) >> 16)]);
@@ -85,6 +97,9 @@ unsigned int modes_crc(unsigned char *buf, size_t  len)
 	return rem;
 }
 
+#if defined(ARDUINO_ARCH_STM32) && defined(ARDUINO_BLUEPILL_F103CB)
+extern "C" int cprNLFunction(double lat);
+#endif /* ARDUINO_BLUEPILL_F103CB */
 
 int    CPR_NL(double lat)
 {
@@ -100,6 +115,9 @@ int    CPR_NL(double lat)
 	return static_cast<int>(floor(2.0*M_PI* 1.0 / (acos(1 - U / (T*T)))));
 #endif
 
+#if defined(ARDUINO_ARCH_STM32) && defined(ARDUINO_BLUEPILL_F103CB)
+	return cprNLFunction(lat);
+#else
 	if (lat < 0) lat = -lat;
 	if (lat < 10.47047130) return 59;
 	if (lat < 14.82817437) return 58;
@@ -160,7 +178,7 @@ int    CPR_NL(double lat)
 	if (lat < 86.53536998) return 3;
 	if (lat < 87.00000000) return 2;
 	else return 1;
-	
+#endif /* ARDUINO_BLUEPILL_F103CB */
 }
 
 int CPR_N(double lat, int odd)
@@ -633,7 +651,9 @@ int modescrc_module_init()
 {
 #if !defined(ESP8266) && !defined(ESP32) && \
     !defined(ENERGIA_ARCH_CC13XX) && !defined(ENERGIA_ARCH_CC13X2) && \
-    !defined(__ASR6501__) && !defined(ARDUINO_ARCH_STM32)
+    !defined(__ASR6501__) && !defined(ARDUINO_ARCH_STM32) && \
+    !defined(ARDUINO_ARCH_ASR650X) && !defined(ARDUINO_ARCH_RENESAS) && \
+    !defined(ARDUINO_ARCH_SILABS)
 	int i;
 
 	for (i = 0; i < 256; ++i) {

@@ -1,6 +1,6 @@
 /*
  * JSONHelper.cpp
- * Copyright (C) 2018-2022 Linar Yusupov
+ * Copyright (C) 2018-2026 Linar Yusupov
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -16,15 +16,18 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
-#if defined(RASPBERRY_PI)
-
-#include <ArduinoJson.h>
+#if defined(RASPBERRY_PI) || defined(LUCKFOX_LYRA) || defined(ARDUINO_ARCH_RP2040)
 
 #include "SoCHelper.h"
 #include "EEPROMHelper.h"
+
+#undef DEPRECATED
 #include "JSONHelper.h"
 
+/* RAM usage optimization */
+#if defined(RASPBERRY_PI) || defined(LUCKFOX_LYRA)
 StaticJsonBuffer<JSON_BUFFER_SIZE> jsonBuffer;
+#endif /* RASPBERRY_PI */
 
 extern eeprom_t eeprom_block;
 extern settings_t *settings;
@@ -36,6 +39,12 @@ void parseSettings(JsonObject& root)
     const char * adapter_s = adapter.as<char*>();
     if (!strcmp(adapter_s,"HAT27")) {
       eeprom_block.field.settings.adapter = ADAPTER_WAVESHARE_PI_HAT_2_7;
+    } else if (!strcmp(adapter_s,"HAT27_V2")) {
+      eeprom_block.field.settings.adapter = ADAPTER_WAVESHARE_PI_HAT_2_7_V2;
+    } else if (!strcmp(adapter_s,"PICO27")) {
+      eeprom_block.field.settings.adapter = ADAPTER_WAVESHARE_PICO_2_7;
+    } else if (!strcmp(adapter_s,"PICO27_V2")) {
+      eeprom_block.field.settings.adapter = ADAPTER_WAVESHARE_PICO_2_7_V2;
     } else if (!strcmp(adapter_s,"OLED")) {
       eeprom_block.field.settings.adapter = ADAPTER_OLED;
     }
@@ -45,7 +54,7 @@ void parseSettings(JsonObject& root)
   if (connection.success()) {
     const char * connection_s = connection.as<char*>();
     if (!strcmp(connection_s,"SERIAL")) {
-      eeprom_block.field.settings.connection = CON_SERIAL;
+      eeprom_block.field.settings.connection = CON_SERIAL_MAIN;
     } else if (!strcmp(connection_s,"UDP")) {
       eeprom_block.field.settings.connection = CON_WIFI_UDP;
     } else if (!strcmp(connection_s,"TCP")) {
@@ -54,6 +63,8 @@ void parseSettings(JsonObject& root)
       eeprom_block.field.settings.connection = CON_BLUETOOTH_SPP;
     } else if (!strcmp(connection_s,"LE")) {
       eeprom_block.field.settings.connection = CON_BLUETOOTH_LE;
+    } else if (!strcmp(connection_s,"USB")) {
+      eeprom_block.field.settings.connection = CON_USB;
     }
   }
 
@@ -92,6 +103,16 @@ void parseSettings(JsonObject& root)
       eeprom_block.field.settings.protocol = PROTOCOL_D1090;
     } else if (!strcmp(protocol_s,"UATRADIO")) {
       eeprom_block.field.settings.protocol = PROTOCOL_UATRADIO;
+    }
+  }
+
+  JsonVariant rotate = root["rotate"];
+  if (rotate.success()) {
+    const char * rotate_s = rotate.as<char*>();
+    if (!strcmp(rotate_s,"0")) {
+      eeprom_block.field.settings.rotate = ROTATE_0;
+    } else if (!strcmp(rotate_s,"180")) {
+      eeprom_block.field.settings.rotate = ROTATE_180;
     }
   }
 
@@ -168,6 +189,8 @@ void parseSettings(JsonObject& root)
       eeprom_block.field.settings.idpref = ID_TAIL;
     } else if (!strcmp(idpref_s,"MAM")) {
       eeprom_block.field.settings.idpref = ID_MAM;
+    } else if (!strcmp(idpref_s,"CLASS")) {
+      eeprom_block.field.settings.idpref = ID_TYPE;
     }
   }
 
@@ -176,10 +199,12 @@ void parseSettings(JsonObject& root)
     const char * voice_s = voice.as<char*>();
     if (!strcmp(voice_s,"OFF")) {
       eeprom_block.field.settings.voice = VOICE_OFF;
-    } else if (!strcmp(voice_s,"ADVISE")) {
-      eeprom_block.field.settings.voice = VOICE_ADVISE;
-    } else if (!strcmp(voice_s,"WARN")) {
-      eeprom_block.field.settings.voice = VOICE_WARN;
+    } else if (!strcmp(voice_s,"VOICE1")) {
+      eeprom_block.field.settings.voice = VOICE_1;
+    } else if (!strcmp(voice_s,"VOICE2")) {
+      eeprom_block.field.settings.voice = VOICE_2;
+    } else if (!strcmp(voice_s,"VOICE3")) {
+      eeprom_block.field.settings.voice = VOICE_3;
     }
   }
 
@@ -206,8 +231,8 @@ void parseSettings(JsonObject& root)
       eeprom_block.field.settings.filter = TRAFFIC_FILTER_OFF;
     } else if (!strcmp(filter_s,"500M")) {
       eeprom_block.field.settings.filter = TRAFFIC_FILTER_500M;
-    } else if (!strcmp(filter_s,"ALARM")) {
-      eeprom_block.field.settings.filter = TRAFFIC_FILTER_ALARM;
+    } else if (!strcmp(filter_s,"1500M")) {
+      eeprom_block.field.settings.filter = TRAFFIC_FILTER_1500M;
     }
   }
 
@@ -218,4 +243,4 @@ void parseSettings(JsonObject& root)
   }
 }
 
-#endif /* RASPBERRY_PI */
+#endif /* RASPBERRY_PI or RP2040 */

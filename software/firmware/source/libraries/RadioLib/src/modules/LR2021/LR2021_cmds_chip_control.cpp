@@ -1,6 +1,7 @@
 #include "LR2021.h"
 
 #include "../LR11x0/LR_common.h"
+#include "LR2021_registers.h"
 
 #include <string.h>
 #include <math.h>
@@ -61,7 +62,7 @@ int16_t LR2021::readRegMem32(uint32_t addr, uint32_t* data, size_t len) {
   // convert endians
   if(data && (state == RADIOLIB_ERR_NONE)) {
     for(size_t i = 0; i < len; i++) {
-      data[i] = ((uint32_t)rplBuff[2 + i*sizeof(uint32_t)] << 24) | ((uint32_t)rplBuff[3 + i*sizeof(uint32_t)] << 16) | ((uint32_t)rplBuff[4 + i*sizeof(uint32_t)] << 8) | (uint32_t)rplBuff[5 + i*sizeof(uint32_t)];
+      data[i] = ((uint32_t)rplBuff[i*sizeof(uint32_t)] << 24) | ((uint32_t)rplBuff[1 + i*sizeof(uint32_t)] << 16) | ((uint32_t)rplBuff[2 + i*sizeof(uint32_t)] << 8) | (uint32_t)rplBuff[3 + i*sizeof(uint32_t)];
     }
   }
 
@@ -103,11 +104,11 @@ int16_t LR2021::setRxTxFallbackMode(uint8_t mode) {
   return(this->SPIcommand(RADIOLIB_LR2021_CMD_SET_RX_TX_FALLBACK_MODE, true, &mode, sizeof(mode)));
 }
 
-int16_t LR2021::setRxDutyCycle(uint32_t rxMaxTime, uint32_t cycleTime, uint8_t cfg) {
+int16_t LR2021::setRxDutyCycle(uint32_t rxMaxTime, uint32_t cycleTime, uint8_t mode) {
   uint8_t buff[] = {
     (uint8_t)((rxMaxTime >> 16) & 0xFF), (uint8_t)((rxMaxTime >> 8) & 0xFF), (uint8_t)(rxMaxTime & 0xFF),
     (uint8_t)((cycleTime >> 16) & 0xFF), (uint8_t)((cycleTime >> 8) & 0xFF), (uint8_t)(cycleTime & 0xFF),
-    cfg
+    (uint8_t)(mode << 4),
   };
   return(this->SPIcommand(RADIOLIB_LR2021_CMD_SET_RX_DUTY_CYCLE, true, buff, sizeof(buff)));
 }
@@ -161,7 +162,7 @@ int16_t LR2021::calibrateFrontEnd(const uint16_t freq[3]) {
 }
 
 int16_t LR2021::getVbat(uint8_t resolution, uint16_t* vbat) {
-  uint8_t reqBuff[] = { (uint8_t)(RADIOLIB_LR2021_VBAT_FORMAT_MV | ((RADIOLIB_LR2021_MEAS_RESOLUTION_OFFSET + resolution) & 0x07)) };
+  uint8_t reqBuff[] = { (uint8_t)(RADIOLIB_LR2021_VBAT_FORMAT_MV | ((resolution - RADIOLIB_LR2021_MEAS_RESOLUTION_OFFSET) & 0x07)) };
   uint8_t rplBuff[2] = { 0 };
   int16_t state = this->SPIcommand(RADIOLIB_LR2021_CMD_GET_V_BAT, false, rplBuff, sizeof(rplBuff), reqBuff, sizeof(reqBuff));
   if(vbat) { *vbat = ((uint16_t)(rplBuff[0]) << 8) | (uint16_t)rplBuff[1]; }
@@ -169,12 +170,14 @@ int16_t LR2021::getVbat(uint8_t resolution, uint16_t* vbat) {
 }
 
 int16_t LR2021::getTemp(uint8_t source, uint8_t resolution, float* temp) {
-  uint8_t reqBuff[] = { (uint8_t)((source & 0x30) | RADIOLIB_LR2021_TEMP_FORMAT_DEG_C | ((RADIOLIB_LR2021_MEAS_RESOLUTION_OFFSET + resolution) & 0x07)) };
+  // reading of temperature in degrees seems broken and the datasheet disagrees with reference implementation
+  // so we read out the raw value and convert it here
+  uint8_t reqBuff[] = { (uint8_t)((source & 0x30) | RADIOLIB_LR2021_TEMP_FORMAT_RAW | ((resolution - RADIOLIB_LR2021_MEAS_RESOLUTION_OFFSET) & 0x07)) };
   uint8_t rplBuff[2] = { 0 };
   int16_t state = this->SPIcommand(RADIOLIB_LR2021_CMD_GET_TEMP, false, rplBuff, sizeof(rplBuff), reqBuff, sizeof(reqBuff));
   if(temp) { 
     uint16_t raw = ((uint16_t)(rplBuff[0]) << 8) | (uint16_t)rplBuff[1];
-    *temp = (float)raw/320.0f;
+    *temp = 25.0f + (0.7295f - 1.35f * raw / 8192.0f) * (1000.0f / 1.7f);
   }
   return(state);
 }
@@ -239,8 +242,19 @@ int16_t LR2021::getAndClearIrqStatus(uint32_t* irq) {
   return(state);
 }
 
-int16_t LR2021::configFifoIrq(uint8_t rxFifoIrq, uint8_t txFifoIrq, uint8_t rxHighThreshold, uint8_t txHighThreshold) {
-  uint8_t buff[] = { rxFifoIrq, txFifoIrq, rxHighThreshold, txHighThreshold };
+int16_t LR2021::configFifoIrq(uint8_t rxFifoIrq, uint8_t txFifoIrq, uint16_t rxHighThreshold, uint16_t txLowThreshold, uint16_t rxLowThreshold, uint16_t txHighThreshold) {
+  uint8_t buff[] = {
+	rxFifoIrq,
+	txFifoIrq,
+	(uint8_t)((rxHighThreshold >> 8) & 0xFF),
+	(uint8_t)(rxHighThreshold & 0xFF),
+	(uint8_t)((txLowThreshold >> 8) & 0xFF),
+	(uint8_t)(txLowThreshold & 0xFF),
+	(uint8_t)((rxLowThreshold >> 8) & 0xFF),
+	(uint8_t)(rxLowThreshold & 0xFF),
+	(uint8_t)((txHighThreshold >> 8) & 0xFF),
+	(uint8_t)(txHighThreshold & 0xFF),
+	};
   return(this->SPIcommand(RADIOLIB_LR2021_CMD_CONFIG_FIFO_IRQ, true, buff, sizeof(buff)));
 }
 
@@ -306,6 +320,52 @@ int16_t LR2021::setTcxoMode(uint8_t tune, uint32_t startTime) {
 int16_t LR2021::setXoscCpTrim(uint8_t xta, uint8_t xtb, uint8_t startTime) {
   uint8_t buff[] = { (uint8_t)(xta & 0x3F), (uint8_t)(xtb & 0x3F), startTime };
   return(this->SPIcommand(RADIOLIB_LR2021_CMD_SET_XOSC_CP_TRIM, true, buff, sizeof(buff)));
+}
+
+int16_t LR2021::activatePram(void) {
+  uint8_t buff[] = { RADIOLIB_LR2021_CMD_NOP };
+  return(this->SPIcommand(RADIOLIB_LR2021_CMD_ACTIVATE_PRAM, true, buff, sizeof(buff)));
+}
+
+int16_t LR2021::checkPramLoaded(bool* loaded) {
+  uint32_t val = 0;
+  int16_t state = this->readRegMem32(RADIOLIB_LR2021_PRAM_ADDR_LOADED, &val, 1);
+  if(loaded) { *loaded = (val == RADIOLIB_LR2021_PRAM_LOADED_MAGIC);  }
+  return(state);
+}
+
+int16_t LR2021::getPramVersion(uint16_t* version) {
+  uint32_t val = 0;
+  int16_t state = this->readRegMem32(RADIOLIB_LR2021_PRAM_ADDR_VERSION, &val, 1);
+  if(version) { *version = ((val >>8) & 0xFFFF);  }
+  return(state);
+}
+
+int16_t LR2021::setFifoSize(bool rx, size_t size) {
+  // set the base
+  uint32_t fifo_base = rx ? RADIOLIB_LR2021_RX_FIFO_BASE_ADDR : RADIOLIB_LR2021_TX_FIFO_BASE_ADDR;
+  int16_t state = this->writeRegMem32(rx ? RADIOLIB_LR2021_REG_RX_FIFO_BASE : RADIOLIB_LR2021_REG_TX_FIFO_BASE, &fifo_base, 1);
+  RADIOLIB_ASSERT(state);
+
+  // set the size
+  // Rx and Tx FIFO sizes are "coded" differently in the official driver,
+  // and seem to suggest different size limits
+  uint32_t fifo_size;
+  if(rx) {
+    if((size < 24) || (size > RADIOLIB_LR2021_FIFO_MAX_SIZE)) {
+      return(RADIOLIB_ERR_PACKET_TOO_LONG);
+    }
+    fifo_size = size - 24;
+  } else {
+    if((size < 4) || (size > RADIOLIB_LR2021_FIFO_MAX_SIZE)) {
+      return(RADIOLIB_ERR_PACKET_TOO_LONG);
+    }
+    fifo_size = size - 4;
+  }
+  state = this->writeRegMem32(rx ? RADIOLIB_LR2021_REG_RX_FIFO_SIZE : RADIOLIB_LR2021_REG_TX_FIFO_SIZE, &fifo_size, 1);
+
+  //! \todo [LR2021] Implement FIFO config retention through sleep mode
+  return(state);
 }
 
 #endif

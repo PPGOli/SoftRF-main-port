@@ -4,25 +4,28 @@
 #include <stdint.h>
 #include <protocol.h>
 
+//#define TEST_PAW_ON_NICERF_SV610_FW466
+
 enum
 {
   RF_BAND_AUTO = 0,  /* Deprecated - treated as EU */
   RF_BAND_EU   = 1,  /* 868.2 MHz band */
   RF_BAND_US   = 2,  /* 915 MHz band */
   RF_BAND_AU   = 3,  /* 921 MHz band */
-  RF_BAND_NZ   = 4,  /* 869.2x MHz band */
+  RF_BAND_NZ   = 4,  /* 869.250 MHz band */
   RF_BAND_RU   = 5,  /* 868.8 MHz band */
   RF_BAND_CN   = 6,  /* 470 MHz band */
   RF_BAND_UK   = 7,  /* 869.52 MHz band. Deprecated - treated as EU */
   RF_BAND_IN   = 8,  /* 866.0 MHz band */
   RF_BAND_IL   = 9,  /* 916.2 MHz band */
   RF_BAND_KR   = 10, /* 920.9 MHz band */
+  RF_BAND_RSVD = 11, /* reserved */
   RF_BAND_COUNT
 };
 
 class FreqPlan
 { public:
-   uint8_t  Protocol;    // 0=Legacy, 1=OGNTP, 2=P3I, 3=ADS-B (1090ES), 4=UAT, 5=FANET, 6=GDL90, 7=Latest, 8=ADS-L
+   uint8_t  Protocol;    // 0=Legacy, 1=OGNTP, 2=P3I, 3=ADS-B (1090ES), 4=UAT, 5=FANET, 6=APRS, 7=ADS-L (SRD860)
    uint8_t  Plan;        // 1=Europe, 2=USA/Canada, 3=Australia/Chile, 4=New Zealand, ...
    uint8_t  Channels;    // number of channels
    uint32_t BaseFreq;    // [Hz] base channel (#0) frequency
@@ -38,7 +41,21 @@ class FreqPlan
      switch (Protocol)
      {
       case RF_PROTOCOL_P3I:
-        { BaseFreq= 869525000; ChanSepar= 200000; Channels= 1; MaxTxPower = 27; }  // PilotAware (UK)
+      case RF_PROTOCOL_PAW:
+        switch (Plan)
+        {
+          case RF_BAND_RSVD:
+            { BaseFreq=2450000000U; ChanSepar= 200000; Channels= 1; MaxTxPower = 30; } // reserved
+//            { BaseFreq=2000000000U; ChanSepar= 200000; Channels= 1; MaxTxPower = 30; } /* S-band */
+            break;
+          case RF_BAND_EU:
+          default:
+            { BaseFreq= 869525000; ChanSepar= 200000; Channels= 1; MaxTxPower = 27; } // Europe
+#if defined(TEST_PAW_ON_NICERF_SV610_FW466)
+              BaseFreq= 869920000; // Test PAW on NiceRF SV6X0
+#endif
+            break;
+        }
         break;
       case RF_PROTOCOL_ADSB_1090:
         { BaseFreq=1090000000; ChanSepar=2000000; Channels= 1; MaxTxPower = -10; }
@@ -50,23 +67,18 @@ class FreqPlan
         { ChanSepar=400000; Channels= 1; }
         switch (Plan)
         {
-          case RF_BAND_EU:
-            BaseFreq   = 868200000;
-            Bandwidth  = RF_RX_BANDWIDTH_SS_125KHZ; // BW250
-            MaxTxPower = 14;
-            break;
           case RF_BAND_US:
           case RF_BAND_AU:
           case RF_BAND_NZ: /* ISM 915-928 MHz, https://www.rsm.govt.nz/assets/Uploads/documents/pibs/table-of-radio-spectrum-usage-in-new-zealand-pib-21.pdf */
           case RF_BAND_CN: /* ? */
             BaseFreq   = 920800000;
             Bandwidth  = RF_RX_BANDWIDTH_SS_250KHZ; // BW500
-            MaxTxPower = 15;
+            MaxTxPower = 15 /* LoRaWAN: 30 */;
             break;
           case RF_BAND_IN:
             BaseFreq   = 866200000;
             Bandwidth  = RF_RX_BANDWIDTH_SS_125KHZ; // BW250
-            MaxTxPower = 14;
+            MaxTxPower = 14 /* LoRaWAN: 30 */;
             break;
           case RF_BAND_IL:
             BaseFreq   = 918500000;
@@ -76,11 +88,16 @@ class FreqPlan
           case RF_BAND_KR:
             BaseFreq   = 923200000;
             Bandwidth  = RF_RX_BANDWIDTH_SS_62KHZ;  // BW125
-            MaxTxPower = 15;
+            MaxTxPower = 15 /* LoRaWAN: 23 */;
             break;
-          //case RF_BAND_EU:
-          //case RF_BAND_RU:
-          //case RF_BAND_UK:
+          case RF_BAND_RSVD:
+            BaseFreq   = 2450000000U;
+//            BaseFreq   = 2000000000U; /* S-band */
+            Bandwidth  = RF_RX_BANDWIDTH_SS_250KHZ; // BW500
+            MaxTxPower = 30;
+            break;
+          case RF_BAND_EU:
+          case RF_BAND_RU:
           default:
             BaseFreq   = 868200000;
             Bandwidth  = RF_RX_BANDWIDTH_SS_125KHZ; // BW250
@@ -88,44 +105,85 @@ class FreqPlan
             break;
         }
         break;
-      //case RF_PROTOCOL_LEGACY:
-      //case RF_PROTOCOL_LATEST:
-      //case RF_PROTOCOL_OGNTP:
-      //case RF_PROTOCOL_ADSL:
+      case RF_PROTOCOL_APRS: /* VHF */
+        { ChanSepar = 10000; Channels = 1; MaxTxPower = 30; }
+        switch (Plan)
+        {
+          case RF_BAND_CN: /* + Hong Kong, Taiwan */
+            { BaseFreq = 144640000; }
+            break;
+          case RF_BAND_KR:
+            { BaseFreq = 144620000; }
+            break;
+          case RF_BAND_AU: /* + Tasmania */
+            { BaseFreq = 145175000; }
+            break;
+          case RF_BAND_NZ:
+            { BaseFreq = 144575000; }
+            break;
+          case RF_BAND_US: /* + Canada, Chile, Indonesia, Singapore, Malaysia,
+                            * Mexico, Dominican Republic, Puerto Rico,
+                            * Trinidad & Tabago, Columbia */
+            { BaseFreq = 144390000; }
+            break;
+          case RF_BAND_EU: /* + UK, Ireland, Iceland, South Africa,
+                            * Azores, Costa Rica, Lebanon, Senegal */
+          case RF_BAND_RU:
+          case RF_BAND_IN: /* TBD */
+          case RF_BAND_IL:
+          default:
+            { BaseFreq = 144800000; }
+            break;
+        /*
+         * Japan:       144.660 MHz
+         */
+        }
+        /*
+         * UHF
+         * ------------------------
+         * Europe:      433.800 MHz
+         * Australia:   439.100 MHz
+         * US:          445.925 MHz
+         * New Zealand: 432.575 MHz
+         */
+        break;
+      case RF_PROTOCOL_LEGACY:
+      case RF_PROTOCOL_OGNTP:
+      case RF_PROTOCOL_ADSL_860:
       default:
         switch (Plan)
         {
-          case RF_BAND_EU:
-            { BaseFreq=868200000; ChanSepar=200000; Channels= 2; MaxTxPower = 14; } // Europe
-            break;
           case RF_BAND_US:
-            { BaseFreq=902200000; ChanSepar=400000; Channels=65; MaxTxPower = 30; } // USA, 902-928 MHz
+            { BaseFreq= 902200000; ChanSepar=400000; Channels=65; MaxTxPower = 30; } // USA, 902-928 MHz
             break;
           case RF_BAND_AU:
-            { BaseFreq=917000000; ChanSepar=400000; Channels=24; MaxTxPower = 30; } // Australia and South America
+            { BaseFreq= 917000000; ChanSepar=400000; Channels=24; MaxTxPower = 30; } // Australia and South America
             break;
-          case RF_BAND_NZ:
-            //{ BaseFreq=869250000; ChanSepar=200000; Channels= 1; MaxTxPower = 10; } // New Zealand
-            { BaseFreq=869200000; ChanSepar=200000; Channels= 1; MaxTxPower = 10; } // New Zealand
+          case RF_BAND_NZ: /* SRD 868-870 MHz, https://www.rsm.govt.nz/assets/Uploads/documents/pibs/table-of-radio-spectrum-usage-in-new-zealand-pib-21.pdf */
+            { BaseFreq= 869250000; ChanSepar=200000; Channels= 1; MaxTxPower = 10; } // New Zealand
             break;
           case RF_BAND_RU:
-            { BaseFreq=868800000; ChanSepar=200000; Channels= 1; MaxTxPower = 20; } // Russia
+            { BaseFreq= 868800000; ChanSepar=200000; Channels= 1; MaxTxPower = 20; } // Russia
             break;
           case RF_BAND_CN:
-            { BaseFreq=470100000; ChanSepar=200000; Channels= 1 /* 18 */; MaxTxPower = 17; } // China, 470-473.6 MHz
+            { BaseFreq= 470100000; ChanSepar=200000; Channels= 1 /* 18 */; MaxTxPower = 17; } // China, 470-473.6 MHz
             break;
           case RF_BAND_IN:
-            { BaseFreq=866000000; ChanSepar=200000; Channels= 1; MaxTxPower = 30; } // India
+            { BaseFreq= 866000000; ChanSepar=200000; Channels= 1; MaxTxPower = 30; } // India
             break;
           case RF_BAND_IL:
-            { BaseFreq=916200000; ChanSepar=200000; Channels= 1; MaxTxPower = 30; } // Israel
+            { BaseFreq= 916200000; ChanSepar=200000; Channels= 1; MaxTxPower = 30; } // Israel
             break;
           case RF_BAND_KR:
-            { BaseFreq=920900000; ChanSepar=200000; Channels= 1; MaxTxPower = 23; } // South Korea
+            { BaseFreq= 920900000; ChanSepar=200000; Channels= 1; MaxTxPower = 23; } // South Korea
             break;
-          //case RF_BAND_EU:
+          case RF_BAND_RSVD:
+            { BaseFreq=2450000000U; ChanSepar=200000; Channels= 1; MaxTxPower = 30; } // reserved
+//            { BaseFreq=2000000000U; ChanSepar=200000; Channels= 1; MaxTxPower = 30; } /* S-band */
+            break;
+          case RF_BAND_EU:
           default: /* AUTO, UK */
-            { BaseFreq=868200000; ChanSepar=200000; Channels= 2; MaxTxPower = 14; } // Europe
+            { BaseFreq= 868200000; ChanSepar=200000; Channels= 2; MaxTxPower = 14; } // Europe
             break;
         }
         break;
@@ -138,9 +196,10 @@ class FreqPlan
    const char *getPlanName(void) { return getPlanName(Plan); }
 
    static const char *getPlanName(uint8_t Plan)
-   { static const char *Name[11] = { "Default", "Europe/Africa",
+   { static const char *Name[RF_BAND_COUNT] = { "Default", "Europe/Africa",
        "USA/Canada", "Australia/South America", "New Zealand",
-       "Russia", "China", "PilotAware (UK)", "India", "Israel", "South Korea" } ;
+       "Russia", "China", "PilotAware (UK)", "India", "Israel",
+       "South Korea", "Reserved" } ;
      if(Plan >= RF_BAND_COUNT) return 0;
      return Name[Plan]; }
 

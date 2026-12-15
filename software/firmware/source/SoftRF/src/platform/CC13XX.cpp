@@ -1,6 +1,6 @@
 /*
  * Platform_CC13XX.cpp
- * Copyright (C) 2019-2021 Linar Yusupov
+ * Copyright (C) 2019-2026 Linar Yusupov
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -28,6 +28,7 @@
 #include "../driver/LED.h"
 #include "../driver/Sound.h"
 #include "../driver/OLED.h"
+#include "../driver/Baro.h"
 #include "../driver/Battery.h"
 #include "../protocol/data/NMEA.h"
 #include "../protocol/data/GDL90.h"
@@ -79,9 +80,64 @@ static struct rst_info reset_info = {
   .reason = REASON_DEFAULT_RST,
 };
 
-static uint32_t bootCount = 0;
+static uint32_t bootCount __attribute__ ((section (".noinit")));
 static int cc13xx_board = SOFTRF_UAT_MODULE_19; /* default */
 static uint32_t cc13xx_vdd = 0;
+
+char* ltoa( long value, char *string, int radix )
+{
+  char tmp[33];
+  char *tp = tmp;
+  long i;
+  unsigned long v;
+  int sign;
+  char *sp;
+
+  if ( string == NULL )
+  {
+    return 0 ;
+  }
+
+  if (radix > 36 || radix <= 1)
+  {
+    return 0 ;
+  }
+
+  sign = (radix == 10 && value < 0);
+  if (sign)
+  {
+    v = -value;
+  }
+  else
+  {
+    v = (unsigned long)value;
+  }
+
+  while (v || tp == tmp)
+  {
+    i = v % radix;
+    v = v / radix;
+    if (i < 10)
+      *tp++ = i+'0';
+    else
+      *tp++ = i + 'a' - 10;
+  }
+
+  sp = string;
+
+  if (sign)
+    *sp++ = '-';
+  while (tp > tmp)
+    *sp++ = *--tp;
+  *sp = 0;
+
+  return string;
+}
+
+char* itoa( int value, char *string, int radix )
+{
+  return ltoa( value, string, radix ) ;
+}
 
 #if defined(ENERGIA_ARCH_CC13XX)
 
@@ -91,7 +147,15 @@ SCSerial scSerial;
 
 SPIFlash flash(SOC_GPIO_PIN_MX25_SS); // MACRONIX_MX25R8035F
 
-ADXL362 adxl;
+ADXL362 adxl(SOC_GPIO_PIN_ADXL_SS);
+
+#if !defined(EXCLUDE_IMU)
+#define IMU_UPDATE_INTERVAL 500 /* ms */
+
+static unsigned long IMU_Time_Marker = 0;
+
+extern int32_t IMU_g_x10;
+#endif /* EXCLUDE_IMU */
 
 static Watchdog_Handle cc13xx_watchdogHandle;
 
@@ -205,64 +269,15 @@ size_t strnlen (const char *string, size_t length)
    return ret ? ret - string : length;
 }
 
-char* ltoa( long value, char *string, int radix )
-{
-  char tmp[33];
-  char *tp = tmp;
-  long i;
-  unsigned long v;
-  int sign;
-  char *sp;
-
-  if ( string == NULL )
-  {
-    return 0 ;
-  }
-
-  if (radix > 36 || radix <= 1)
-  {
-    return 0 ;
-  }
-
-  sign = (radix == 10 && value < 0);
-  if (sign)
-  {
-    v = -value;
-  }
-  else
-  {
-    v = (unsigned long)value;
-  }
-
-  while (v || tp == tmp)
-  {
-    i = v % radix;
-    v = v / radix;
-    if (i < 10)
-      *tp++ = i+'0';
-    else
-      *tp++ = i + 'a' - 10;
-  }
-
-  sp = string;
-
-  if (sign)
-    *sp++ = '-';
-  while (tp > tmp)
-    *sp++ = *--tp;
-  *sp = 0;
-
-  return string;
-}
-
-char* itoa( int value, char *string, int radix )
-{
-  return ltoa( value, string, radix ) ;
-}
-
 #else
 #error "This hardware platform is not supported!"
 #endif /* ENERGIA_ARCH_CC13X0 & ENERGIA_ARCH_CC13X2 */
+
+#if defined(USE_OLED)
+#include <ti/drivers/I2C.h>
+
+static bool CC13XX_has_OLED = false;
+#endif /* USE_OLED */
 
 static void CC13XX_setup()
 {
@@ -299,7 +314,6 @@ static void CC13XX_setup()
 
   bool has_spiflash = false;
   uint16_t flash_id = 0;
-  int16_t XValue = 0, YValue = 0, ZValue = 0, Temperature = 0;
 
   has_spiflash = flash.initialize();
 
@@ -309,21 +323,22 @@ static void CC13XX_setup()
   }
   flash.end();
 
-  adxl.begin(SOC_GPIO_PIN_ADXL_SS);
-  adxl.beginMeasure();
+  short CC13XX_has_accel = adxl.init();
 
-  adxl.readXYZTData(XValue, YValue, ZValue, Temperature);
-  /* no .end() method for adxl */
+  if (CC13XX_has_accel == true) {
+    adxl.activateStandbyMode();
+  }
   SPI.end(SOC_GPIO_PIN_ADXL_SS);
 
   if (has_spiflash && flash_id == MACRONIX_MX25R8035F) {
 
     hw_info.model = SOFTRF_MODEL_UNI;
 
-    if (XValue == 0 && YValue == 0 && ZValue == 0 && Temperature == 0) {
-      cc13xx_board = TI_CC1352R1_LAUNCHXL;
-    } else {
+    if (CC13XX_has_accel == true) {
       cc13xx_board = TI_LPSTK_CC1352R;
+      hw_info.imu  = ACC_ADXL362;
+    } else {
+      cc13xx_board = TI_CC1352R1_LAUNCHXL;
     }
   } else {
     cc13xx_board  = SOFTRF_UAT_MODULE_20;
@@ -338,14 +353,106 @@ static void CC13XX_setup()
   }
 #endif /* ENERGIA_ARCH_CC13X2 */
 
+#if defined(USE_OLED)
+  uint8_t txBuffer[2] = { 0x00 };
+  uint8_t rxBuffer[6] = { 0x00 };
+
+  I2C_Handle i2c;
+  I2C_Params i2cParams;
+  I2C_Transaction i2cTransaction;
+
+  I2C_init();
+  I2C_Params_init(&i2cParams);
+  i2cParams.bitRate = I2C_400kHz;
+  i2c = I2C_open(Board_I2C, &i2cParams);
+
+  if (i2c != NULL) {
+    i2cTransaction.writeBuf = txBuffer;
+    i2cTransaction.readBuf = rxBuffer;
+    i2cTransaction.writeCount = 1;
+    i2cTransaction.readCount = 0;
+
+    i2cTransaction.slaveAddress = SSD1306_OLED_I2C_ADDR;
+    txBuffer[0] = 0x00;
+
+    CC13XX_has_OLED = I2C_transfer(i2c, &i2cTransaction);
+
+    I2C_close(i2c);
+  }
+#endif /* USE_OLED */
+
   hw_info.revision = cc13xx_board;
+
+  Serial.begin(SERIAL_OUT_BR, SERIAL_OUT_BITS);
 }
 
 static void CC13XX_post_init()
 {
+  Serial.println();
+  Serial.print(F("SoftRF "));
+  Serial.print(hw_info.model == SOFTRF_MODEL_UNI ? F("Uni") : F("UAT"));
+  Serial.println(F(" Edition Power-on Self Test"));
+  Serial.println();
+  Serial.flush();
+
+  Serial.println(F("Components:"));
+
+  Serial.print(F("RADIO   : "));
+  Serial.println(hw_info.rf      == RF_IC_CC13XX      ? F("PASS") : F("FAIL"));
+  Serial.print(F("GNSS    : "));
+  Serial.println(hw_info.gnss    != GNSS_MODULE_NONE  ? F("PASS") : F("N/A"));
+  Serial.print(F("BARO    : "));
+  Serial.println(hw_info.baro    != BARO_MODULE_NONE  ? F("PASS") : F("N/A"));
+#if defined(USE_OLED)
+  Serial.print(F("DISPLAY : "));
+  Serial.println(hw_info.display != DISPLAY_NONE      ? F("PASS") : F("N/A"));
+#endif /* USE_OLED */
+
+  Serial.println();
+  Serial.println(F("Power-on Self Test is complete."));
+  Serial.println();
+  Serial.flush();
+
+  Serial.println(F("Data output device(s):"));
+
+  Serial.print(F("NMEA   - "));
+  switch (settings->nmea_out)
+  {
+    case NMEA_UART       :  Serial.println(F("UART"));    break;
+    case NMEA_OFF        :
+    default              :  Serial.println(F("NULL"));    break;
+  }
+
+  Serial.print(F("GDL90  - "));
+  switch (settings->gdl90)
+  {
+    case GDL90_UART      :  Serial.println(F("UART"));    break;
+    case GDL90_OFF       :
+    default              :  Serial.println(F("NULL"));    break;
+  }
+
+  Serial.print(F("D1090  - "));
+  switch (settings->d1090)
+  {
+    case D1090_UART      :  Serial.println(F("UART"));    break;
+    case D1090_OFF       :
+    default              :  Serial.println(F("NULL"));    break;
+  }
+
+  Serial.println();
+  Serial.flush();
+
 #if defined(USE_OLED)
   OLED_info1();
 #endif /* USE_OLED */
+
+#if defined(ENERGIA_ARCH_CC13X2) && !defined(EXCLUDE_IMU)
+  if (hw_info.imu == ACC_ADXL362) {
+    adxl.init();
+    adxl.activateMeasure(ad_bandwidth_hz_25, ad_range_4G, ad_noise_normal);
+    IMU_Time_Marker = millis();
+  }
+#endif /* EXCLUDE_IMU */
 }
 
 static void CC13XX_loop()
@@ -364,6 +471,21 @@ static void CC13XX_loop()
   } else {
     digitalWrite(pps_led, LOW);
   }
+
+#if !defined(EXCLUDE_IMU)
+  if (hw_info.imu == ACC_ADXL362 &&
+      (millis() - IMU_Time_Marker) > IMU_UPDATE_INTERVAL) {
+    MeasurementInMg m = adxl.getXYZLowPower(ad_range_4G);
+
+    int32_t x32 = (int32_t) m.x;
+    int32_t y32 = (int32_t) m.y;
+    int32_t z32 = (int32_t) m.z;
+
+    IMU_g_x10 = (int) (sqrtf((float) (x32 * x32 + y32 * y32 + z32 * z32)) / 100);
+
+    IMU_Time_Marker = millis();
+  }
+#endif /* EXCLUDE_IMU */
 #endif /* ENERGIA_ARCH_CC13X2 */
 }
 
@@ -397,6 +519,12 @@ static void CC13XX_fini(int reason)
     pinMode(pps_led, INPUT);
   }
 
+#if !defined(EXCLUDE_IMU)
+  if (hw_info.imu == ACC_ADXL362) {
+    adxl.activateStandbyMode();
+    SPI.end(SOC_GPIO_PIN_ADXL_SS);
+  }
+#endif /* EXCLUDE_IMU */
 #endif /* ENERGIA_ARCH_CC13X2 */
 
 #if defined(USE_SERIAL_DEEP_SLEEP)
@@ -501,14 +629,28 @@ static bool CC13XX_EEPROM_begin(size_t size)
 static void CC13XX_EEPROM_extension(int cmd)
 {
   if (cmd == EEPROM_EXT_LOAD) {
-    if (settings->nmea_out == NMEA_USB || settings->nmea_out == NMEA_BLUETOOTH) {
+    if (settings->mode != SOFTRF_MODE_NORMAL
+#if !defined(EXCLUDE_TEST_MODE)
+        &&
+        settings->mode != SOFTRF_MODE_TXRX_TEST
+#endif /* EXCLUDE_TEST_MODE */
+        ) {
+      settings->mode = SOFTRF_MODE_NORMAL;
+    }
+
+    if (settings->nmea_out != NMEA_OFF) {
       settings->nmea_out = NMEA_UART;
     }
-    if (settings->gdl90 == GDL90_USB || settings->gdl90 == GDL90_BLUETOOTH) {
+    if (settings->gdl90 != GDL90_OFF) {
       settings->gdl90 = GDL90_UART;
     }
-    if (settings->d1090 == D1090_USB || settings->d1090 == D1090_BLUETOOTH) {
+    if (settings->d1090 != D1090_OFF) {
       settings->d1090 = D1090_UART;
+    }
+
+    /* AUTO and UK RF bands are deprecated since Release v1.3 */
+    if (settings->band == RF_BAND_AUTO || settings->band == RF_BAND_UK) {
+      settings->band = RF_BAND_EU;
     }
   }
 }
@@ -521,15 +663,22 @@ static void CC13XX_SPI_begin()
 
 static void CC13XX_swSer_begin(unsigned long baud)
 {
-  swSer.begin(baud);
+  Serial_GNSS_In.begin(baud);
 }
 
 static void CC13XX_swSer_enableRx(boolean arg)
 {
 #if defined(ENERGIA_ARCH_CC13XX)
-  swSer.enableRx(arg);
+  Serial_GNSS_In.enableRx(arg);
 #endif /* ENERGIA_ARCH_CC13XX */
 }
+
+#if defined(USE_OLED)
+bool CC13XX_OLED_probe_func()
+{
+  return CC13XX_has_OLED;
+}
+#endif /* USE_OLED */
 
 static byte CC13XX_Display_setup()
 {
@@ -711,6 +860,7 @@ static void CC13XX_Button_setup()
   pinMode(PUSH1, INPUT_PULLUP);
 
   BootManagerCheck();
+#endif /* ENERGIA_ARCH_CC13X2 */
 
 #if SOC_GPIO_PIN_BUTTON != SOC_UNUSED_PIN
   int button_pin = SOC_GPIO_PIN_BUTTON;
@@ -732,7 +882,6 @@ static void CC13XX_Button_setup()
   PageButtonConfig->setLongPressDelay(2000);
 
 #endif /* SOC_GPIO_PIN_BUTTON != SOC_UNUSED_PIN */
-#endif /* ENERGIA_ARCH_CC13X2 */
 }
 
 static void CC13XX_Button_loop()
@@ -745,28 +894,37 @@ static void CC13XX_Button_loop()
     Serial.flush();
   }
 #endif
+#endif /* ENERGIA_ARCH_CC13X2 */
 
 #if SOC_GPIO_PIN_BUTTON != SOC_UNUSED_PIN
   button_1.check();
 #endif /* SOC_GPIO_PIN_BUTTON != SOC_UNUSED_PIN */
-
-#endif /* ENERGIA_ARCH_CC13X2 */
 }
 
 static void CC13XX_Button_fini()
 {
 #if defined(ENERGIA_ARCH_CC13X2)
   pinMode(PUSH1, INPUT);
+#endif /* ENERGIA_ARCH_CC13X2 */
 
 #if SOC_GPIO_PIN_BUTTON != SOC_UNUSED_PIN
   pinMode(SOC_GPIO_PIN_BUTTON, INPUT);
 #endif /* SOC_GPIO_PIN_BUTTON != SOC_UNUSED_PIN */
-#endif /* ENERGIA_ARCH_CC13X2 */
+}
+
+static void CC13XX_TTS(char *message)
+{
+
 }
 
 const SoC_ops_t CC13XX_ops = {
-  SOC_CC13XX,
-  "CC13XX",
+#if defined(ENERGIA_ARCH_CC13XX)
+  SOC_CC13X0,
+  "CC13X0",
+#elif defined(ENERGIA_ARCH_CC13X2)
+  SOC_CC13X2,
+  "CC13X2",
+#endif /* ENERGIA_ARCH_CC13XX || ENERGIA_ARCH_CC13X2 */
   CC13XX_setup,
   CC13XX_post_init,
   CC13XX_loop,
@@ -809,6 +967,7 @@ const SoC_ops_t CC13XX_ops = {
   CC13XX_Button_setup,
   CC13XX_Button_loop,
   CC13XX_Button_fini,
+  CC13XX_TTS,
   NULL
 };
 

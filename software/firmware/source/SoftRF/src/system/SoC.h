@@ -1,6 +1,6 @@
 /*
  * SoCHelper.h
- * Copyright (C) 2018-2022 Linar Yusupov
+ * Copyright (C) 2018-2026 Linar Yusupov
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -22,18 +22,24 @@
 #define SOC_UNUSED_PIN 255
 
 #include "../../SoftRF.h"
-//#include "../platform/ESP8266.h"
+#include "../platform/ESP8266.h"
 #include "../platform/ESP32.h"
-//#include "../platform/RPi.h"
-//#include "../platform/CC13XX.h"
-//#include "../platform/STM32.h"
-//#include "../platform/PSoC4.h"
+#include "../platform/RPi.h"
+#include "../platform/CC13XX.h"
+#include "../platform/STM32.h"
+#include "../platform/PSoC4.h"
 #include "../platform/nRF52.h"
-//#include "../platform/LPC43.h"
-//#include "../platform/SAMD.h"
-//#include "../platform/AVR.h"
-//#include "../platform/ASR66.h"
-//#include "../platform/RP2040.h"
+#include "../platform/LPC43.h"
+#include "../platform/SAMD.h"
+#include "../platform/AVR.h"
+#include "../platform/ASR66.h"
+#include "../platform/RP2XXX.h"
+#include "../platform/RA4M1.h"
+#include "../platform/EFR32.h"
+#include "../platform/CH32.h"
+#include "../platform/RK35.h"
+#include "../platform/nRF54.h"
+#include "../platform/SF32.h"
 
 typedef struct SoC_ops_struct {
   uint8_t id;
@@ -49,8 +55,8 @@ typedef struct SoC_ops_struct {
   String (*getResetReason)();
   uint32_t (*getFreeHeap)();
   long (*random)(long, long);
-  void (*Buzzer_test)(int);
-  void (*Buzzer_tone)(int hz, int duration);
+  void (*Sound_test)(int);
+  void (*Sound_tone)(int, uint8_t);
   uint32_t (*maxSketchSpace)();
   void (*WiFi_set_param)(int, int);
   void (*WiFi_transmit_UDP)(int, byte *, size_t);
@@ -58,7 +64,7 @@ typedef struct SoC_ops_struct {
   bool (*WiFi_hostname)(String);
   int  (*WiFi_clients_count)();
   bool (*EEPROM_begin)(size_t);
-//  void (*EEPROM_extension)(int);
+  void (*EEPROM_extension)(int);
   void (*SPI_begin)();
   void (*swSer_begin)(unsigned long);
   void (*swSer_enableRx)(boolean);
@@ -84,6 +90,7 @@ typedef struct SoC_ops_struct {
   void (*Button_setup)();
   void (*Button_loop)();
   void (*Button_fini)();
+  void (*TTS)(char *);
   DB_ops_t *ADB_ops;
 } SoC_ops_t;
 
@@ -94,17 +101,34 @@ enum
 	SOC_ESP32,
 	SOC_ESP32S2,
 	SOC_ESP32S3,
+	SOC_ESP32S31,
+	SOC_ESP32C2,
+	SOC_ESP32C3,
+	SOC_ESP32C5,
+	SOC_ESP32C6,
+	SOC_ESP32C61,
+	SOC_ESP32H2,
+	SOC_ESP32H4,
+	SOC_ESP32P4,
 	SOC_RPi,
 	SOC_CC13X0,
 	SOC_CC13X2,
 	SOC_STM32,
 	SOC_PSOC4,
 	SOC_NRF52,
+	SOC_NRF54,
 	SOC_LPC43,
 	SOC_SAMD,
 	SOC_AVR,
 	SOC_ASR66,
-	SOC_RP2040
+	SOC_RP2040,
+	SOC_RP2350_ARM,
+	SOC_RP2350_RISC,
+	SOC_RA4M1,
+	SOC_EFR32,
+	SOC_CH32,
+	SOC_RK3506,
+	SOC_SF32,
 };
 
 extern const SoC_ops_t *SoC;
@@ -126,7 +150,8 @@ extern const SoC_ops_t STM32_ops;
 #if defined(__ASR6501__) || defined(ARDUINO_ARCH_ASR650X)
 extern const SoC_ops_t PSoC4_ops;
 #endif
-#if defined(ARDUINO_ARCH_NRF52)
+#if defined(ARDUINO_ARCH_NRF52) || defined(ARDUINO_ARCH_NRF52840) || \
+   (defined(ARDUINO_ARCH_ZEPHYR) && defined(NRF52840_XXAA))
 extern const SoC_ops_t nRF52_ops;
 #endif
 #if defined(HACKRF_ONE)
@@ -141,8 +166,26 @@ extern const SoC_ops_t AVR_ops;
 #if defined(ARDUINO_ARCH_ASR6601)
 extern const SoC_ops_t ASR66_ops;
 #endif
-#if defined(ARDUINO_ARCH_RP2040)
-extern const SoC_ops_t RP2040_ops;
+#if defined(ARDUINO_ARCH_RP2040) || defined(ARDUINO_ARCH_RP2350)
+extern const SoC_ops_t RP2xxx_ops;
+#endif
+#if defined(ARDUINO_ARCH_RENESAS)
+extern const SoC_ops_t RA4M1_ops;
+#endif
+#if defined(ARDUINO_ARCH_SILABS)
+extern const SoC_ops_t EFR32_ops;
+#endif
+#if defined(ARDUINO_ARCH_CH32)
+extern const SoC_ops_t CH32_ops;
+#endif
+#if defined(LUCKFOX_LYRA)
+extern const SoC_ops_t RK35_ops;
+#endif
+#if defined(ARDUINO_ARCH_NRF54L15CLEAN)
+extern const SoC_ops_t nRF54_ops;
+#endif
+#if defined(ARDUINO_ARCH_SF32LB52)
+extern const SoC_ops_t SF32_ops;
 #endif
 
 byte SoC_setup(void);

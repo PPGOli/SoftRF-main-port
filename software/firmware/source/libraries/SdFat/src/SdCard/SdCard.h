@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2011-2025 Bill Greiman
+ * Copyright (c) 2011-2022 Bill Greiman
  * This file is part of the SdFat library for SD memory cards.
  *
  * MIT License
@@ -22,25 +22,13 @@
  * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
  * DEALINGS IN THE SOFTWARE.
  */
-/**
- * \file
- * \brief Top level include for SPI and SDIO cards.
- */
-#pragma once
-#include "SdSpiCard/SdSpiCard.h"
-#if defined(HAS_PIO_SDIO)
-#include "PioSdio/PioSdioCard.h"
-#elif defined(HAS_TEENSY_SDIO)
-#include "TeensySdio/TeensySdioCard.h"
-#else
-class SdioConfig {};
-#endif  //
-
+#ifndef SdCard_h
+#define SdCard_h
+#include "SdioCard.h"
+#include "SdSpiCard.h"
 #if HAS_SDIO_CLASS
-/** Type for both SPI and SDIO cards. */
 typedef SdCardInterface SdCard;
-#else   // HAS_SDIO_CLASS
-/** Type for SPI card. */
+#else  // HAS_SDIO_CLASS
 typedef SdSpiCard SdCard;
 #endif  // HAS_SDIO_CLASS
 /** Determine card configuration type.
@@ -48,19 +36,13 @@ typedef SdSpiCard SdCard;
  * \param[in] cfg Card configuration.
  * \return true if SPI.
  */
-inline bool isSpi(SdSpiConfig cfg) {
-  (void)cfg;
-  return true;
-}
+inline bool isSpi(SdSpiConfig cfg) {(void)cfg; return true;}
 /** Determine card configuration type.
  *
  * \param[in] cfg Card configuration.
  * \return true if SPI.
  */
-inline bool isSpi(SdioConfig cfg) {
-  (void)cfg;
-  return false;
-}
+inline bool isSpi(SdioConfig cfg) {(void)cfg; return false;}
 /**
  * \class SdCardFactory
  * \brief Setup a SPI card or SDIO card.
@@ -70,7 +52,7 @@ class SdCardFactory {
   /** Initialize SPI card.
    *
    * \param[in] config SPI configuration.
-   * \return generic card pointer or nullptr if failure.
+   * \return generic card pointer.
    */
   SdCard* newCard(SdSpiConfig config) {
     m_spiCard.begin(config);
@@ -85,7 +67,7 @@ class SdCardFactory {
 #if HAS_SDIO_CLASS
     m_sdioCard.begin(config);
     return &m_sdioCard;
-#else   // HAS_SDIO_CLASS
+#else  // HAS_SDIO_CLASS
     (void)config;
     return nullptr;
 #endif  // HAS_SDIO_CLASS
@@ -97,3 +79,4 @@ class SdCardFactory {
 #endif  // HAS_SDIO_CLASS
   SdSpiCard m_spiCard;
 };
+#endif  // SdCard_h

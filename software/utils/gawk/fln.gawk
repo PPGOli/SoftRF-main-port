@@ -1,7 +1,7 @@
 #
 # fln.gawk
 #
-# Copyright (C) 2019-2021 Linar Yusupov
+# Copyright (C) 2019-2026 Linar Yusupov
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -49,9 +49,11 @@ BEGIN {FS=","; OFS=","}
     }
 
     if (i == 1) {
-
-      ret_str = strtonum("0x" ret_str);
-
+      if (id_type == "int") {
+        ret_str = strtonum("0x" ret_str);
+      } else {
+        ret_str = toupper(ret_str);
+      }
     }
 
     $i = ret_str;

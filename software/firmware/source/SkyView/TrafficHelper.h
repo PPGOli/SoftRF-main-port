@@ -1,6 +1,6 @@
 /*
  * TrafficHelper.h
- * Copyright (C) 2019-2022 Linar Yusupov
+ * Copyright (C) 2019-2026 Linar Yusupov
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -26,33 +26,25 @@ extern "C" {
 }
 
 typedef struct traffic_struct {
-
     time_t    timestamp;
-    uint8_t   packet_type;   // 1=PFLAA, 2=PFLAU
 
 /* -------------------------------+------------------------------ */
 /*            FLARM FTD-12        |      GDL90 equivalent         */
 /* -------------------------------+------------------------------ */
-    int8_t    alarm_level;        // trafficAlertStatus
+    int8_t    AlarmLevel;         // trafficAlertStatus
                                   //
-    int8_t    IDType;             // addressType                // PFLAA only
+    int8_t    IDType;             // addressType
     uint32_t  ID;                 // address
-    uint16_t  Track;              // trackOrHeading             // PFLAA only
-    int16_t   TurnRate;                                         // PFLAA only
-    uint16_t  GroundSpeed;        // horizontalVelocity         // PFLAA only
-    float     ClimbRate;          // verticalVelocity           // PFLAA only
-    int8_t    AcftType;           // emitterCategory            // PFLAA only
-
-    uint8_t   alert_level;        // minimum alarm level to generate voice warning
+    uint16_t  Track;              // trackOrHeading
+    int16_t   TurnRate;
+    uint16_t  GroundSpeed;        // horizontalVelocity
+    float     ClimbRate;          // verticalVelocity
+    int8_t    AcftType;           // emitterCategory
 
 /*            Legacy              */
-    float     RelativeNorth;                                   // PFLAA only
-    float     RelativeEast;                                    // PFLAA only
+    float     RelativeNorth;
+    float     RelativeEast;
     float     RelativeVertical;
-    int       RelativeBearing;                                 // PFLAU only
-
-    float     distance;
-    float     adj_dist;
 
 /*            GDL90      */
     float     latitude;
@@ -68,12 +60,7 @@ typedef struct traffic_by_dist_struct {
   float     distance;
 } traffic_by_dist_t;
 
-#define ALARM_ZONE_NONE         10000  // meters
-#define ALARM_ZONE_CLOSE        6000
-
-#define VERTICAL_SLOPE          5  /* slope effect for alerts */
-
-/* alarm levels are defined in NMEAHelper.h */
+#define ALARM_ZONE_NONE         10000 /* zone range is 1000m <-> 10000m */
 
 #define ENTRY_EXPIRATION_TIME   5 /* seconds */
 #define TRAFFIC_VECTOR_UPDATE_INTERVAL 2 /* seconds */
@@ -84,14 +71,7 @@ typedef struct traffic_by_dist_struct {
 #define isTimeToVoice()         (millis() - Traffic_Voice_TimeMarker > 2000)
 #define VOICE_EXPIRATION_TIME   5 /* seconds */
 
-#define TRAFFIC_ALERT_VOICE     1    // bit within the .alert field
-
-// wordings for voice warnings and notifications:
-#define WARNING_WORD1 "traffic"
-#define WARNING_WORD3 "danger"
-// available: "traffic", "warning", "danger"
-#define ADVISORY_WORD "traffic"
-// also available: "notice"
+#define TRAFFIC_ALERT_VOICE     1
 
 void Traffic_setup        (void);
 void Traffic_loop         (void);

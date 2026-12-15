@@ -11,9 +11,6 @@ jobs:
           - 'feather_esp32s2'
           - 'feather_esp32s3'
           - 'feather_rp2040'
-          - 'feather_rp2350'
-          - 'metro_rp2040'
-          - 'metro_rp2350'
           - 'metro_m0'
           - 'metro_m4'
           - 'nrf52840'
@@ -21,15 +18,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
     - name: Setup Python
-      uses: actions/setup-python@v4
+      uses: actions/setup-python@v3
       with:
         python-version: '3.x'
         
     - name: Checkout code
-      uses: actions/checkout@v4
+      uses: actions/checkout@v3
       
     - name: Checkout adafruit/ci-arduino
-      uses: actions/checkout@v4
+      uses: actions/checkout@v3
       with:
          repository: adafruit/ci-arduino
          path: ci

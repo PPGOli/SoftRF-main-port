@@ -1,6 +1,6 @@
 /*
  * BatteryHelper.cpp
- * Copyright (C) 2019-2021 Linar Yusupov
+ * Copyright (C) 2019-2026 Linar Yusupov
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -60,9 +60,16 @@ void Battery_loop()
     float voltage = SoC->Battery_voltage();
 
     if ( hw_info.model    == SOFTRF_MODEL_SKYVIEW &&
-        (hw_info.revision == HW_REV_T5S_1_9 || hw_info.revision == HW_REV_T5S_2_8)) {
+        (hw_info.revision == HW_REV_T5S_1_9 ||
+         hw_info.revision == HW_REV_T5S_2_8 ||
+         hw_info.revision == HW_REV_PICO    ||
+         hw_info.revision == HW_REV_PICO_W  ||
+         hw_info.revision == HW_REV_PICO_2  ||
+         hw_info.revision == HW_REV_PICO_2W ||
+         hw_info.revision == HW_REV_BPI     )) {
 
-      if (voltage > 2.0 && voltage < Battery_cutoff()) {
+      if (voltage > BATTERY_THRESHOLD_INVALID &&
+          voltage < Battery_cutoff()) {
         if (Battery_cutoff_count > 3) {
           shutdown("LOW BATTERY");
         } else {

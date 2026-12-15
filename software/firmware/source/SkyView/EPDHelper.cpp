@@ -1,6 +1,6 @@
 /*
  * EPDHelper.cpp
- * Copyright (C) 2019-2021 Linar Yusupov
+ * Copyright (C) 2019-2026 Linar Yusupov
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -23,6 +23,7 @@
 #include <Fonts/FreeMonoBold18pt7b.h>
 #include <Fonts/FreeMonoBold24pt7b.h>
 #include <Fonts/FreeSerif9pt7b.h>
+#include <Fonts/Picopixel.h>
 
 #include "SoCHelper.h"
 #include "EEPROMHelper.h"
@@ -30,23 +31,22 @@
 
 #include "SkyView.h"
 
-// GxEPD2_BW<GxEPD2_270, GxEPD2_270::HEIGHT> *display;
-// GxEPD2_BW *display;
 GxEPD2_GFX *display;
 
-const char EPD_SkyView_text1[] = "Sky";
-const char EPD_SkyView_text2[] = "View";
-const char EPD_SkyView_text3[] = "Presented by";
-#if defined(BUILD_SKYVIEW_HD)
-const char EPD_SkyView_text4[] = "SoftRF project";
-#else
-const char EPD_SkyView_text4[] = "SoftRF/LilyGO";
-#endif
-const char EPD_SkyView_text5[] = "and LilyGO";
-const char EPD_SkyView_text6[] = "SkyView";
-const char EPD_SkyView_text7[] = "Author:";
-const char EPD_SkyView_text8[] = "Linar Yusupov";
-const char EPD_SkyView_text9[] = "(C) 2019-2021";
+const char EPD_SkyView_text1 [] = "Sky";
+const char EPD_SkyView_text2 [] = "View";
+const char EPD_SkyView_text3 [] = "Presented by";
+const char EPD_SkyView_text4 [] = "SoftRF project";
+const char EPD_SkyView_text5 [] = "and LilyGO";
+const char EPD_SkyView_text6 [] = "SkyView";
+const char EPD_SkyView_text7 [] = "Author:";
+const char EPD_SkyView_text8 [] = "Linar Yusupov";
+const char EPD_SkyView_text9 [] = "(C) 2019-2026";
+const char EPD_SkyView_text10[] = "POWER";
+const char EPD_SkyView_text11[] = "OFF";
+const char EPD_SkyView_text12[] = "Screen";
+const char EPD_SkyView_text13[] = "Saver";
+const char EPD_SkyView_text14[] = "VERSION " SKYVIEW_FIRMWARE_VERSION;
 
 unsigned long EPDTimeMarker = 0;
 bool EPD_display_frontpage = false;
@@ -104,13 +104,11 @@ byte EPD_setup(bool splash_screen)
 
   EPD_view_mode = settings->vmode;
 
-  SoC->EPD_setup();
-
   if (display) {
 
     display->init();
 
-    display->setRotation(0);
+    display->setRotation(settings->rotate & 0x3);
     display->setTextColor(GxEPD_BLACK);
     display->setFullWindow();
     display->fillScreen(GxEPD_WHITE);
@@ -124,18 +122,24 @@ byte EPD_setup(bool splash_screen)
 
       {
         uint16_t x = (display->width() - tbw1) / 2;
-        uint16_t y = (display->height() + tbh1) / 2 - 4;
+        uint16_t y = (display->height() + tbh1) / 2;
         display->setCursor(x - (tbw1 / 3), y - tbh1);
         display->print(EPD_SkyView_text1);
         x = (display->width() - tbw2) / 2;
-        y = (display->height() + tbh2) / 2 - 4;
+        y = (display->height() + tbh2) / 2;
         display->setCursor(x + (tbw2 / 7), y - (tbh2 - tbh1) );
         display->print(EPD_SkyView_text2);
+
+        display->setFont(&Picopixel);
+        x = display->width() * 2 / 3;
+        y += 20;
+        display->setCursor(x, y);
+        display->print(EPD_SkyView_text14);
 
         display->setFont(&FreeMonoOblique9pt7b);
         display->getTextBounds(EPD_SkyView_text3, 0, 0, &tbx3, &tby3, &tbw3, &tbh3);
         x = (display->width() - tbw3) / 2;
-        y = (display->height() + tbh3) * 3 / 4 - 4;
+        y = (display->height() + tbh3) * 3 / 4;
         display->setCursor(x, y);
         display->print(EPD_SkyView_text3);
         display->setFont(&FreeMonoBoldOblique9pt7b);
@@ -146,17 +150,13 @@ byte EPD_setup(bool splash_screen)
         display->setCursor(x, y);
         display->print(EPD_SkyView_text4);
 
-        char buf[16];
-        strcpy(buf,"version:");
-        strcat(buf,SKYVIEW_FIRMWARE_VERSION);
-
         if (hw_info.revision == HW_REV_T5S_1_9 || hw_info.revision == HW_REV_T5S_2_8) {
-          display->getTextBounds(buf, 0, 0, &tbx5, &tby5, &tbw5, &tbh5);
+          display->getTextBounds(EPD_SkyView_text5, 0, 0, &tbx5, &tby5, &tbw5, &tbh5);
           x = (display->width() - tbw5) / 2;
           y += tbh4;
-          y += 7;
+          y += 3;
           display->setCursor(x, y);
-          display->print(buf);
+          display->print(EPD_SkyView_text5);
         }
       }
     }
@@ -262,9 +262,9 @@ void EPD_loop()
     }
 
     if (!EPD_display_frontpage) {
-      if (SoC->EPD_is_ready()) {
+      if (SoC->Display_is_ready()) {
         display->fillScreen(GxEPD_WHITE);
-        SoC->EPD_update(EPD_UPDATE_SLOW);
+        SoC->Display_update(EPD_UPDATE_SLOW);
 
         EPD_display_frontpage = true;
       }
@@ -284,15 +284,46 @@ void EPD_loop()
   }
 }
 
-void EPD_fini(const char *msg)
+void EPD_fini(const char *msg, bool screen_saver)
 {
-  SoC->EPD_fini();
-
   if (hw_info.display == DISPLAY_EPD_2_7) {
     int16_t  tbx, tby;
     uint16_t tbw, tbh;
 
-    {
+    if (screen_saver) {
+      display->setFont(&FreeMonoBold18pt7b);
+      display->fillScreen(GxEPD_WHITE);
+
+      display->getTextBounds(EPD_SkyView_text10, 0, 0, &tbx, &tby, &tbw, &tbh);
+      uint16_t x = (display->width() - tbw) / 2;
+      uint16_t y = display->height() / 4;
+      display->setCursor(x, y);
+      display->print(EPD_SkyView_text10);
+
+      display->getTextBounds(EPD_SkyView_text11, 0, 0, &tbx, &tby, &tbw, &tbh);
+      x = (display->width() - tbw) / 2;
+      y += 40;
+      display->setCursor(x, y);
+      display->print(EPD_SkyView_text11);
+
+      display->getTextBounds(EPD_SkyView_text12, 0, 0, &tbx, &tby, &tbw, &tbh);
+      x = (display->width() - tbw) / 2;
+      y += 80;
+      display->setCursor(x, y);
+      display->print(EPD_SkyView_text12);
+
+      display->getTextBounds(EPD_SkyView_text13, 0, 0, &tbx, &tby, &tbw, &tbh);
+      x = (display->width() - tbw) / 2;
+      y += 40;
+      display->setCursor(x, y);
+      display->print(EPD_SkyView_text13);
+
+      display->display(false);
+
+      delay(4000);
+
+      display->fillScreen(GxEPD_WHITE);
+    } else {
       display->fillScreen(GxEPD_WHITE);
       uint16_t x = (display->width()  - 128) / 2;
       uint16_t y = (display->height() - 128) / 6;
@@ -336,6 +367,8 @@ void EPD_fini(const char *msg)
 
     display->hibernate();
   }
+
+  if (display) display->epd2.end();
 }
 
 void EPD_Mode()
@@ -414,7 +447,13 @@ void EPD_Update_Sync(int cmd)
   case EPD_UPDATE_FAST:
     display->display(true);
     yield();
-    display->powerOff();
+    if (SoC->id             == SOC_ESP32S3   &&
+        hw_info.revision    == HW_REV_DEVKIT &&
+        display->epd2.panel == GxEPD2::GDEY027T91) {
+      /* TBD */
+    } else {
+      display->powerOff();
+    }
     EPD_task_command = EPD_UPDATE_NONE;
     break;
   case EPD_UPDATE_NONE:

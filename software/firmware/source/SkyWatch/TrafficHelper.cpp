@@ -1,6 +1,6 @@
 /*
  * TrafficHelper.cpp
- * Copyright (C) 2019-2021 Linar Yusupov
+ * Copyright (C) 2019-2026 Linar Yusupov
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -259,5 +259,9 @@ int traffic_cmp_by_distance(const void *a, const void *b)
 
   if (ta->distance >  tb->distance) return  1;
   if (ta->distance == tb->distance) return  0;
+#if 0
   if (ta->distance <  tb->distance) return -1;
+#else
+  else return -1;
+#endif
 }

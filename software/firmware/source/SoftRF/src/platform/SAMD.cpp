@@ -1,6 +1,6 @@
 /*
  * Platform_SAMD.cpp
- * Copyright (C) 2021-2022 Linar Yusupov
+ * Copyright (C) 2021-2026 Linar Yusupov
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -52,7 +52,7 @@ lmic_pinmap lmic_pins = {
     .rxe = LMIC_UNUSED_PIN,
     .rst = SOC_GPIO_PIN_RST,
     .dio = {LMIC_UNUSED_PIN, LMIC_UNUSED_PIN, LMIC_UNUSED_PIN},
-    .busy = LMIC_UNUSED_PIN,
+    .busy = SOC_GPIO_PIN_BUSY,
     .tcxo = LMIC_UNUSED_PIN,
 };
 
@@ -70,7 +70,9 @@ Adafruit_NeoPixel strip = Adafruit_NeoPixel(PIX_NUM, SOC_GPIO_PIN_LED,
                               NEO_GRB + NEO_KHZ800);
 #endif /* EXCLUDE_LED_RING */
 
+#if defined(EXCLUDE_WIFI)
 char UDPpacketBuffer[4]; // Dummy definition to satisfy build sequence
+#endif /* EXCLUDE_WIFI */
 
 static struct rst_info reset_info = {
   .reason = REASON_DEFAULT_RST,
@@ -155,6 +157,10 @@ static void SAMD_setup()
       reset_info.reason = REASON_SOFT_RESTART;
   }
 
+#if defined(USE_RADIOLIB)
+  lmic_pins.dio[0] = SOC_GPIO_PIN_DIO1;
+#endif /* USE_RADIOLIB */
+
 #if SOC_GPIO_RADIO_LED_TX != SOC_UNUSED_PIN
   pinMode(SOC_GPIO_RADIO_LED_TX, OUTPUT);
   digitalWrite(SOC_GPIO_RADIO_LED_TX, ! LED_STATE_ON);
@@ -192,7 +198,7 @@ static void SAMD_post_init()
     Serial.println(F("Built-in components:"));
 
     Serial.print(F("RADIO   : "));
-    Serial.println(hw_info.rf      == RF_IC_SX1276      ? F("PASS") : F("FAIL"));
+    Serial.println(hw_info.rf      != RF_IC_NONE        ? F("PASS") : F("FAIL"));
     Serial.print(F("GNSS    : "));
     Serial.println(hw_info.gnss    != GNSS_MODULE_NONE  ? F("PASS") : F("FAIL"));
 
@@ -248,7 +254,6 @@ static void SAMD_post_init()
 
 static uint32_t prev_tx_packets_counter = 0;
 static uint32_t prev_rx_packets_counter = 0;
-extern uint32_t tx_packets_counter, rx_packets_counter;
 static unsigned long tx_led_time_marker = 0;
 static unsigned long rx_led_time_marker = 0;
 
@@ -436,6 +441,11 @@ static void SAMD_EEPROM_extension(int cmd)
       settings->d1090 = D1090_UART;
     }
 #endif /* USE_USB_HOST */
+
+    /* AUTO and UK RF bands are deprecated since Release v1.3 */
+    if (settings->band == RF_BAND_AUTO || settings->band == RF_BAND_UK) {
+      settings->band = RF_BAND_EU;
+    }
   }
 }
 
@@ -661,6 +671,11 @@ static void SAMD_Button_fini()
 #endif /* SOC_GPIO_PIN_BUTTON != SOC_UNUSED_PIN */
 }
 
+static void SAMD_TTS(char *message)
+{
+
+}
+
 static void SAMD_USB_setup()
 {
   if (USBSerial && USBSerial != Serial) {
@@ -882,6 +897,7 @@ const SoC_ops_t SAMD_ops = {
   SAMD_Button_setup,
   SAMD_Button_loop,
   SAMD_Button_fini,
+  SAMD_TTS,
   NULL
 };
 

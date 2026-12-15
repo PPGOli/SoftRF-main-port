@@ -1,6 +1,6 @@
 /*
  * GDL90Helper.h
- * Copyright (C) 2016-2021 Linar Yusupov
+ * Copyright (C) 2016-2026 Linar Yusupov
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -41,6 +41,16 @@ enum
 	GDL90_EMITTER_CATEGORY_SPACESHIP
 };
 
+enum
+{
+	GDL90_OFF,
+	GDL90_UART,
+	GDL90_UDP,
+	GDL90_TCP,
+	GDL90_USB,
+	GDL90_BLUETOOTH
+};
+
 typedef struct GDL90_Message {
   uint8_t   flag_start;
   uint8_t   message_id;
@@ -79,40 +89,51 @@ typedef struct GDL90_Msg_HeartBeat {
 
 } __attribute__((packed)) GDL90_Msg_HeartBeat_t;
 
+/* Pass-Through interface */
+#define GDL90_UAT_UPLINK_MSG_ID 7
+#define GDL90_UAT_BASIC_MSG_ID  30
+#define GDL90_UAT_LONG_MSG_ID   31
+
+typedef struct GDL90_Msg_Uplink {
+
+  /* Time of Reception */
+  unsigned int ToR:24;
+
+  /* Uplink Payload */
+  uint8_t      Payload[432];
+
+} __attribute__((packed)) GDL90_Msg_Uplink_t;
 
 #define GDL90_OWNSHIP_MSG_ID  10
 #define GDL90_TRAFFIC_MSG_ID  20
 
 typedef struct GDL90_Msg_Traffic {
-//byte 0:
+
   unsigned int addr_type:4;
   unsigned int alert_status:4;
-//bytes 1-3:
+
   unsigned int addr:24;        // MSB first
-//bytes 4-6:
   unsigned int latitude:24;    // MSB first
-//bytes 7-9:
   unsigned int longitude:24;   // MSB first
-//bytes 10-11:
+
   unsigned int altitude:12;
-  unsigned int misc:4;         // LSB nibble within byte 11
-//byte 12:
+  unsigned int misc:4;
+
   unsigned int nacp:4;
   unsigned int nic:4;
-//bytes 13-15:
+
   unsigned int horiz_vel:12; /* in knots */
   unsigned int vert_vel:12;  /* x 64 fpm */
-//byte 16:
+
   unsigned int track:8;
-//byte 17:
   unsigned int emit_cat:8;
-//bytes 18-25:
+
   uint8_t      callsign[8];
-//byte 26:
+
   unsigned int reserved:4;
   unsigned int emerg_code:4;
-} __attribute__((packed)) GDL90_Msg_Traffic_t;
 
+} __attribute__((packed)) GDL90_Msg_Traffic_t;
 
 #define GDL90_OWNGEOMALT_MSG_ID  11
 
@@ -156,7 +177,5 @@ extern const char *GDL90_CallSign_Prefix[];
 void GDL90_Export(void);
 uint16_t GDL90_calcFCS(uint8_t, uint8_t *, int);
 uint8_t *GDL90_EscapeFilter(uint8_t *, uint8_t *, int);
-void process_traffic_message(char* buf);
-extern void GDL90_bridge_buf(char c, char* buf, int& n);
 
 #endif /* GDL90HELPER_H */

@@ -1,16 +1,18 @@
 # SoftRF firmware build instructions
 
-### Note:
-
-This version of SoftRF is currently only compiled for [ESP32](https://github.com/moshe-braner/SoftRF/tree/master/software/firmware/source#esp32) (T-Beam) and [nRF52840](https://github.com/moshe-braner/SoftRF/tree/master/software/firmware/source#nrf52840) (T-Echo).  The information on this page about other hardware is only for potential future reference.
-
 * [NodeMCU](https://github.com/lyusupov/SoftRF/tree/master/software/firmware/source#nodemcu)<br>
-* [ESP32](https://github.com/moshe-braner/SoftRF/tree/master/software/firmware/source#esp32)<br>
+* [ESP32](https://github.com/lyusupov/SoftRF/tree/master/software/firmware/source#esp32)<br>
 * [Raspberry Pi](https://github.com/lyusupov/SoftRF/tree/master/software/firmware/source#raspberry-pi)<br>
-* [CC13XX](https://github.com/lyusupov/SoftRF/tree/master/software/firmware/source#cc13xx)<br>
+* [CC13X0](https://github.com/lyusupov/SoftRF/tree/master/software/firmware/source#cc13x0)<br>
 * [STM32](https://github.com/lyusupov/SoftRF/tree/master/software/firmware/source#stm32)<br>
 * [ASR650x](https://github.com/lyusupov/SoftRF/tree/master/software/firmware/source#asr650x)<br>
-* [nRF52840](https://github.com/moshe-braner/SoftRF/tree/master/software/firmware/source#nrf52840)<br>
+* [nRF52840](https://github.com/lyusupov/SoftRF/tree/master/software/firmware/source#nrf52840)<br>
+* [SAMD21](https://github.com/lyusupov/SoftRF/tree/master/software/firmware/source#samd21)<br>
+* [RP2040](https://github.com/lyusupov/SoftRF/tree/master/software/firmware/source#rp2040)<br>
+* [RA4M1](https://github.com/lyusupov/SoftRF/edit/master/software/firmware/source#ra4m1)<br>
+* [RP2350](https://github.com/lyusupov/SoftRF/tree/master/software/firmware/source#rp2350)<br>
+* [Luckfox Lyra](https://github.com/lyusupov/SoftRF/tree/master/software/firmware/source#luckfox-lyra)<br>
+* [nRF54L15](https://github.com/lyusupov/SoftRF/tree/master/software/firmware/source#nrf54l15)<br>
 
 <br>
 
@@ -27,7 +29,7 @@ This version of SoftRF is currently only compiled for [ESP32](https://github.com
     _Sketch_ -> _Upload_
 
 3. When you are done with the lesson, close your **Arduino** application
-4. open ``<My Documents>`` (Windows) or ``<Home>`` (Linux) directory
+4. open ``<My Documents>`` (Windows) , ``<Home>`` (Linux) or ``<Documents>`` (MacOS) directory
 5. create **Arduino** sub-directory
 6. transfer full content of **SoftRF** and **libraries** GitHub folders into the sub-directory:
 
@@ -44,8 +46,17 @@ This version of SoftRF is currently only compiled for [ESP32](https://github.com
 
 ## ESP32
 
-1. Follow [these official instructions](https://github.com/espressif/arduino-esp32/blob/master/docs/en/installing.rst)
-  to install Arduino IDE and [the appropriate Arduino ESP32 Core](https://github.com/espressif/arduino-esp32/releases/tag/2.0.3) (2.0.3)
+1. Follow [these official instructions](https://github.com/espressif/arduino-esp32/blob/master/docs/source/installing.rst)
+  to install Arduino IDE and a **certain version** of Arduino ESP32 Core<!--[**stable** Arduino ESP32 Core](https://github.com/espressif/arduino-esp32/releases/tag/1.0.5) (1.0.5)--><br>
+    For **ESP32**:&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[**1.0.5**](https://github.com/espressif/arduino-esp32/releases/tag/1.0.5)<br>
+    For **ESP32-S2**:&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[**2.0.9**](https://github.com/espressif/arduino-esp32/releases/tag/2.0.9)<br>
+    For **ESP32-S3**:&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[**2.0.9**](https://github.com/espressif/arduino-esp32/releases/tag/2.0.9)<br>
+    For **ESP32-C3**:&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[**2.0.9**](https://github.com/espressif/arduino-esp32/releases/tag/2.0.9)<br>
+    For **ESP32-C6**:&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[**3.0.7**](https://github.com/espressif/arduino-esp32/releases/tag/3.0.7)<br>
+    For **ESP32-P4**:&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[**3.3.13**](https://github.com/espressif/arduino-esp32/releases/tag/3.3.13)<br>
+    For **ESP32-C5**:&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[**3.3.13**](https://github.com/espressif/arduino-esp32/releases/tag/3.3.13)<br>
+    For **ESP32-S31**:&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[**4.0.0**](https://github.com/espressif/arduino-esp32/releases/tag/4.0.0)<br>
+
 2. Become familiar with IDE and **DoIt ESP32 DevKit** by building and uploading of a basic **Blink** sketch:<br>
 ```
 int ledPin = 2; // use pin 14 for TTGO T-Beam rev.05 or higher   
@@ -67,29 +78,79 @@ void loop()
 ```
 
 3. When you are done with the lesson, close your **Arduino** application
-4. open ``<My Documents>`` (Windows) or ``<Home>`` (Linux) directory
+4. open ``<My Documents>`` (Windows) , ``<Home>`` (Linux) or ``<Documents>`` (MacOS) directory
 5. create **Arduino** sub-directory
 6. transfer full content of **SoftRF** and **libraries** GitHub folders into the sub-directory:
 
-    [SoftRF](https://github.com/moshe-braner/SoftRF/tree/master/software/firmware/source/SoftRF) &nbsp;&nbsp;**-->** ``<My Documents>``/Arduino/SoftRF <br>
-    [libraries](https://github.com/moshe-braner/SoftRF/tree/master/software/firmware/source/libraries) **-->** ``<My Documents>``/Arduino/libraries <br>
+    [SoftRF](https://github.com/lyusupov/SoftRF/tree/master/software/firmware/source/SoftRF) &nbsp;&nbsp;**-->** ``<My Documents>``/Arduino/SoftRF <br>
+    [libraries](https://github.com/lyusupov/SoftRF/tree/master/software/firmware/source/libraries) **-->** ``<My Documents>``/Arduino/libraries <br>
 
-7. start **Arduino** application again
-8. open **SoftRF** sketch from _File_ -> _Open_ menu
-9. Select _Tools_ -> _Board_ ->  _ESP32_ _Dev_ _Module_
-10. Select _Tools_ -> _Flash_ _Mode_ ->  _DIO_
-11. Select _Tools_ -> _Flash_ _Size_ ->  _4MB_
-12. Select _Tools_ -> _Partition_ _Scheme_ ->  _Minimal_ _SPIFFS_
-13. Select _Tools_ -> _Flash_ _Frequency_ ->  _80MHz_
-14. Select _Tools_ -> _CPU_ _Frequency_ ->  _160MHz_
-15. Select _Tools_ -> _PSRAM_ ->  _Enabled_
-16. _Sketch_ -> _Upload_
+7.  For **ESP32-S3**:<br>
+    [Install](https://github.com/h2zero/NimBLE-Arduino#arduino-installation) **specific version 1.4.3 of NimBLE library** from [this location](https://github.com/h2zero/NimBLE-Arduino/releases/tag/1.4.3)
+8. start **Arduino** application again
+9. open **SoftRF** sketch from _File_ -> _Open_ menu
+10. For **ESP32**:<br>
+    &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;Select _Tools_ -> _Board_ ->  _ESP32_ _Dev_ _Module_<br>
+    For **ESP32-S2**:<br>
+    &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;Select _Tools_ -> _Board_ ->  _ESP32-S2_ _Dev_ _Module_<br>
+    For **ESP32-S3**:<br>
+    &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;Select _Tools_ -> _Board_ ->  _ESP32-S3_ _Dev_ _Module_<br>
+    For **ESP32-C3**:<br>
+    &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;Select _Tools_ -> _Board_ ->  _ESP32-C3_ _Dev_ _Module_<br>
+    For **ESP32-C5**:<br>
+    &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;Select _Tools_ -> _Board_ ->  _ESP32-C5_ _Dev_ _Module_<br>
+    For **ESP32-C6**:<br>
+    &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;Select _Tools_ -> _Board_ ->  _ESP32-C6_ _Dev_ _Module_<br>
+    For **ESP32-P4**:<br>
+    &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;Select _Tools_ -> _Board_ ->  _ESP32-P4_ _Dev_ _Module_<br>
+    For **ESP32-S31**:<br>
+    &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;Select _Tools_ -> _Board_ ->  _ESP32-S31_ _Dev_ _Module_<br>
+11. Select _Tools_ -> _Flash_ _Mode_ ->  _DIO_
+12. For **ESP32**:<br>
+    For **ESP32-S2**:<br>
+    For **ESP32-S3**:<br>
+    For **ESP32-C3**:<br>
+    For **ESP32-C6**:<br>
+    &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;Select _Tools_ -> _Flash_ _Size_ ->  _4MB_<br>
+    For **ESP32-C5**:<br>
+    &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;Select _Tools_ -> _Flash_ _Size_ ->  _8MB_<br>
+    For **ESP32-P4**:<br>
+    &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;Select _Tools_ -> _Flash_ _Size_ ->  _16MB_<br>
+13. For **ESP32**:<br>
+    For **ESP32-S2**:<br>
+    For **ESP32-S3**:<br>
+    For **ESP32-C3**:<br>
+    &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;Select _Tools_ -> _Partition_ _Scheme_ ->  _Minimal_ _SPIFFS_<br>
+    For **ESP32-C5**:<br>
+    For **ESP32-C6**:<br>
+    For **ESP32-P4**:<br>
+    &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;Select _Tools_ -> _Partition_ _Scheme_ ->  _No_ _FS_ _4MB_ _(2MB_ _APP_ _x2)_<br>
+14. For **ESP32**:<br>
+    For **ESP32-S2**:<br>
+    For **ESP32-S3**:<br>
+    For **ESP32-C3**:<br>
+    For **ESP32-C5**:<br>
+    For **ESP32-C6**:<br>
+    &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;Select _Tools_ -> _Flash_ _Frequency_ ->  _80MHz_<br>
+    For **ESP32-P4**:<br>
+    &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;Select _Tools_ -> _Flash_ _Frequency_ ->  _40MHz_<br>
+15. For **ESP32**:<br>
+    For **ESP32-S2**:<br>
+    For **ESP32-S3**:<br>
+    For **ESP32-C3**:<br>
+    For **ESP32-C5**:<br>
+    For **ESP32-C6**:<br>
+    &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;Select _Tools_ -> _CPU_ _Frequency_ ->  _80MHz_<br>
+    For **ESP32-P4**:<br>
+    &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;Select _Tools_ -> _CPU_ _Frequency_ ->  _40MHz_<br>
+16. Select _Tools_ -> _PSRAM_ ->  _Enabled_
+17. _Sketch_ -> _Upload_
 
 <br>
 
 ## Raspberry Pi
 
-Although CLI application's source code for Raspberry Edition is located [at the same place](https://github.com/lyusupov/SoftRF/tree/master/software/firmware/source)<br> 
+Although CLI application's source code for Raspberry Edition is located [at the same place](https://github.com/lyusupov/SoftRF/tree/master/software/firmware/source)<br>
 and is shared with other SoftRF platforms - build instructions for the code are different.
 
 This build has to be done on a Raspberry Pi host.<br>
@@ -120,7 +181,7 @@ As a result of the build, two program binaries will become created:
 
 <br>
 
-## CC13XX
+## CC13X0
 
 [Energia](http://energia.nu/download/) IDE has to be pre-installed first.<br>
 
@@ -142,7 +203,7 @@ As a result of the build, two program binaries will become created:
 10a. or, to build the firmware using shell prompt, do:
 
 ```
-$ make build
+$ make cc
 energia --verify --verbose-build SoftRF.ino
 Picked up JAVA_TOOL_OPTIONS:
 Loading configuration...
@@ -170,9 +231,15 @@ $ make ihex
 
 You will need to have an ST-LINK/V2 USB adapter connected in order to put the firmware into your hardware's flash memory.<br>
 
-1. Follow [these official instructions](https://github.com/stm32duino/wiki/wiki/Getting-Started)
-  to install Arduino IDE and [latest **stable** Arduino STM32 Core](https://github.com/stm32duino/Arduino_Core_STM32/releases/tag/1.9.0) (1.9.0)
-2. open ``<My Documents>`` (Windows) or ``<Home>`` (Linux) directory
+1. Follow these official instructions [Version 1.x](https://github.com/stm32duino/Arduino_Core_STM32/tree/1.9.0#getting-started) or [Version 2.x](https://github.com/stm32duino/Arduino_Core_STM32/tree/2.4.0#getting-started)
+  to install Arduino IDE and **certain version** of Arduino STM32 Core -<!-- [latest **stable** Arduino STM32 Core](https://github.com/stm32duino/Arduino_Core_STM32/releases/tag/1.9.0) (1.9.0) --><br>
+    For **S76G**:&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[**1.9.0**](https://github.com/stm32duino/Arduino_Core_STM32/releases/tag/1.9.0)<br>
+    For **STM32F103C8** "Blue Pill":&nbsp;&nbsp;&nbsp;[**1.9.0**](https://github.com/stm32duino/Arduino_Core_STM32/releases/tag/1.9.0)<br>
+    For **STM32F103C8** Ebyte E80:&nbsp;&nbsp;&nbsp;[**1.9.0**](https://github.com/stm32duino/Arduino_Core_STM32/releases/tag/1.9.0)<br>
+    For **STM32WLE5**:&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[**2.4.0**](https://github.com/stm32duino/Arduino_Core_STM32/releases/tag/2.4.0)<br>
+    For **STM32WL55**:&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[**2.4.0**](https://github.com/stm32duino/Arduino_Core_STM32/releases/tag/2.4.0)<br>
+
+2. open ``<My Documents>`` (Windows) , ``<Home>`` (Linux) or ``<Documents>`` (MacOS) directory
 3. create **Arduino** sub-directory
 4. transfer full content of **SoftRF** and **libraries** GitHub folders into the sub-directory:
 
@@ -181,24 +248,43 @@ You will need to have an ST-LINK/V2 USB adapter connected in order to put the fi
 
 5. start **Arduino** application
 6. open **SoftRF** sketch from _File_ -> _Open_ menu
-7. For S76G:<br>
+7. For **S76G**:<br>
     &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;Select _Tools_ -> _Board_ ->  _Nucleo_64_<br>
-    &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;Select _Tools_ -> _Optimize_ ->  _Smallest_ _(-Os_ _default)_<br>
     &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;Select _Tools_ -> _Board_ _part_ _number_ ->  _Nucleo_ _L073RZ_<br>
-    For STM32F103C8 "Blue Pill":<br>
-    &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;Select _Tools_ -> _Board_ ->  _Generic_ _STM32F1_ _series_<br>
-    &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;Select _Tools_ -> _Optimize_ ->  _Smallest_ _(-Os_ _default)_<br>
-    &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;Select _Tools_ -> _Board_ _part_ _number_ ->  _BluePill_ _F103CB_ _(or_ _C8_ _with_ _128k)_<br>
-8. Select _Tools_ -> _C_ _Runtime_ _library_ ->  _Newlib_ _Nano_ _(default)_
-9. Select _Tools_ -> _USB_ _speed_ _(if available)_ ->  _Low/Full_ _Speed_
-10. For S76G "Dongle":<br>
-    &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;Select _Tools_ -> _USB_ _support_ _(if available)_ ->  _CDC_ _(generic_ _'Serial'_ _supersede_ _U(S)ART)_<br>
     &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;Select _Tools_ -> _U(S)ART_ _support_ ->  _Enabled_ _(no_ _generic_ _'Serial')_<br>
+    &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;Select _Tools_ -> _USB_ _support_ _(if available)_ ->  _CDC_ _(generic_ _'Serial'_ _supersede_ _U(S)ART)_<br>
+    &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;Select _Tools_ -> _USB_ _speed_ _(if available)_ ->  _Low/Full_ _Speed_<br>
+    For **STM32WLE5**:<br>
+    &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;Select _Tools_ -> _Board_ ->  _Generic_ _STM32WL_ _series_<br>
+    &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;Select _Tools_ -> _Board_ _part_ _number_ ->  _Generic_ _WLE5CCUx_<br>
+    &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;Select _Tools_ -> _U(S)ART_ _support_ ->  _Enabled_ _(generic_ _'Serial')_<br>
+    For **STM32WL55**:<br>
+    &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;Select _Tools_ -> _Board_ ->  _Generic_ _STM32WL_ _series_<br>
+    &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;Select _Tools_ -> _Board_ _part_ _number_ ->  _Generic_ _WL55CCUx_<br>
+    &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;Select _Tools_ -> _U(S)ART_ _support_ ->  _Enabled_ _(generic_ _'Serial')_<br>
+    For **STM32F103C8** "Blue Pill":<br>
+    &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;Select _Tools_ -> _Board_ ->  _Generic_ _STM32F1_ _series_<br>
+    &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;Select _Tools_ -> _Board_ _part_ _number_ ->  _BluePill_ _F103CB_ _(or_ _C8_ _with_ _128k)_<br>
+    &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;Select _Tools_ -> _U(S)ART_ _support_ ->  _Enabled_ _(generic_ _'Serial')_<br>
+    &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;Select _Tools_ -> _USB_ _support_ _(if available)_ ->  _CDC_ _(no_ _generic_ _'Serial')_<br>
+    &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;Select _Tools_ -> _USB_ _speed_ _(if available)_ ->  _Low/Full_ _Speed_<br>
+    For **STM32F103C8** Ebyte E80:<br>
+    &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;Select _Tools_ -> _Board_ ->  _Generic_ _STM32F1_ _series_<br>
+    &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;Select _Tools_ -> _Board_ _part_ _number_ ->  _BluePill_ _F103CB_ _(or_ _C8_ _with_ _128k)_<br>
+    &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;Select _Tools_ -> _U(S)ART_ _support_ ->  _Enabled_ _(generic_ _'Serial')_<br>
+    &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;Select _Tools_ -> _USB_ _support_ _(if available)_ ->  _None_<br>
+8. Select _Tools_ -> _Optimize_ ->  _Smallest_ _(-Os_ _default)_<br>
+9. Select _Tools_ -> _C_ _Runtime_ _library_ ->  _Newlib_ _Nano_ _(default)_
+10. For **S76G "Dongle"**:<br>
     &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;Select _Tools_ -> _Upload_ _method_ ->  _STM32CubeProgrammer_ _(DFU)_<br>
     &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;Select _Tools_ -> _Port_ ->  ``<your Dongle's DFU device name>``<br>
-    For S76G "SkyWatch" or STM32F103C8 "Blue Pill":<br>
-    &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;Select _Tools_ -> _USB_ _support_ _(if available)_ ->  _CDC_ _(no_ _generic_ _'Serial')_<br>
-    &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;Select _Tools_ -> _U(S)ART_ _support_ ->  _Enabled_ _(generic_ _'Serial')_<br>
+    For **STM32WLE5**:<br>
+    &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;Select _Tools_ -> _Upload_ _method_ ->  _STM32CubeProgrammer_ _(SWD)_<br>
+    &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;Select _Tools_ -> _Port_ ->  ``<your ST-LINK/V2 port device name>``<br>
+    For **STM32WL55**:<br>
+    &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;Select _Tools_ -> _Upload_ _method_ ->  _STM32CubeProgrammer_ _(Serial)_<br>
+    &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;Select _Tools_ -> _Port_ ->  ``<your Serial port device name>``<br>
+    For **S76G "SkyWatch"** or **STM32F103C8** "Blue Pill" or **STM32F103C8** Ebyte E80:<br>
     &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;Select _Tools_ -> _Upload_ _method_ ->  _STM32CubeProgrammer_ _(SWD)_<br>
     &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;Select _Tools_ -> _Port_ ->  ``<your ST-LINK/V2 port device name>``<br>
 11. try to build and upload using _Sketch_ -> _Upload_
@@ -208,8 +294,8 @@ You will need to have an ST-LINK/V2 USB adapter connected in order to put the fi
 ## ASR650x
 
 1. Follow [these official instructions](https://heltec-automation-docs.readthedocs.io/en/latest/cubecell/quick_start.html)
-  to install Arduino IDE and [latest **stable** Heltec CubeCell (ASR650X) Arduino Support](https://github.com/HelTecAutomation/ASR650x-Arduino/releases/tag/V1.2.0) (1.2.0)
-2. open ``<My Documents>`` (Windows) or ``<Home>`` (Linux) directory
+  to install Arduino IDE and [latest **stable** Heltec CubeCell (ASR650X) Arduino Support](https://github.com/HelTecAutomation/ASR650x-Arduino/releases/tag/V1.4.0) (1.4.0)
+2. open ``<My Documents>`` (Windows) , ``<Home>`` (Linux) or ``<Documents>`` (MacOS) directory
 3. create **Arduino** sub-directory
 4. transfer full content of **SoftRF** and **libraries** GitHub folders into the sub-directory:
 
@@ -236,13 +322,13 @@ You will need to have an ST-LINK/V2 USB adapter connected in order to put the fi
 ## nRF52840
 
 1. Follow [these official instructions](https://github.com/adafruit/Adafruit_nRF52_Arduino#recommended-adafruit-nrf52-bsp-via-the-arduino-board-manager)
-  to install Arduino IDE (I use version 1.8.16) and [Arduino Core for Adafruit Bluefruit nRF52 Boards](https://github.com/adafruit/Adafruit_nRF52_Arduino/releases/tag/1.2.0) (I use version 1.2.0)
-2. open ``<My Documents>`` (Windows) or ``<Home>`` (Linux) directory
+  to install Arduino IDE and [latest **stable** Arduino Core for Adafruit Bluefruit nRF52 Boards](https://github.com/adafruit/Adafruit_nRF52_Arduino/releases/tag/1.3.0) (1.3.0)
+2. open ``<My Documents>`` (Windows) , ``<Home>`` (Linux) or ``<Documents>`` (MacOS) directory
 3. create **Arduino** sub-directory
 4. transfer full content of **SoftRF** and **libraries** GitHub folders into the sub-directory:
 
-    [SoftRF](https://github.com/moshe-braner/SoftRF/tree/master/software/firmware/source/SoftRF) &nbsp;&nbsp;**-->** ``<My Documents>``/Arduino/SoftRF <br>
-    [libraries](https://github.com/moshe-braner/SoftRF/tree/master/software/firmware/source/libraries) **-->** ``<My Documents>``/Arduino/libraries <br>
+    [SoftRF](https://github.com/lyusupov/SoftRF/tree/master/software/firmware/source/SoftRF) &nbsp;&nbsp;**-->** ``<My Documents>``/Arduino/SoftRF <br>
+    [libraries](https://github.com/lyusupov/SoftRF/tree/master/software/firmware/source/libraries) **-->** ``<My Documents>``/Arduino/libraries <br>
 
 5. start **Arduino** application
 6. open **SoftRF** sketch from _File_ -> _Open_ menu
@@ -251,3 +337,169 @@ You will need to have an ST-LINK/V2 USB adapter connected in order to put the fi
 9. Select _Tools_ -> _Debug_ ->   _Level_ _0_  _(Release)_
 10. Select _Tools_ -> _Port_ ->  ``<your nRF52840 port device name>``
 11. try to build and upload using _Sketch_ -> _Upload_
+
+### Experimental MB port
+
+The nRF52 SX1262 port is incomplete and has not been validated on hardware.
+Do not rely on it for collision avoidance. Combined FLARM/ADS-L reception,
+the fork's optional third protocol, and additional recording features are not
+yet ported.
+
+The primary RF protocol is configured with the existing `$PSRFC` interface.
+The experimental alternate protocol can be queried with `$PSRFM,?*49` and set
+with `$PSRFM,1,<number>*<checksum>`. Values are 0 (FLARM), 1 (OGNTP),
+5 (FANET), 7 (ADS-L), 10 (PAW), and 255 (disabled). For example,
+`$PSRFM,1,255*59` disables the alternate and `$PSRFM,1,5*5E` selects FANET.
+Send the sentence with CRLF; setting it stores the configuration and restarts.
+Alternate operation requires normal mode, an SX1262, and valid GNSS time.
+Without valid GNSS time the radio falls back to the primary protocol. PAW
+requires an explicitly configured EU, UK, or RU band.
+
+<br>
+
+## SAMD21
+
+1. Follow [these official instructions](https://www.arduino.cc/en/Guide/ArduinoM0)
+  to install Arduino IDE and latest Atmel SAMD Core
+2. Become familiar with IDE and **Arduino M0** or **Zero** by building and uploading of a basic **Blink** sketch:<br>
+
+    _File_ -> _Examples_ -> _01.Basics_ -> _Blink_ <br>
+
+    then<br>
+
+    _Sketch_ -> _Upload_
+
+3. When you are done with the lesson, close your **Arduino** application
+4. open ``<My Documents>`` (Windows) , ``<Home>`` (Linux) or ``<Documents>`` (MacOS) directory
+5. create **Arduino** sub-directory
+6. transfer full content of **SoftRF** and **libraries** GitHub folders into the sub-directory:
+
+    [SoftRF](https://github.com/lyusupov/SoftRF/tree/master/software/firmware/source/SoftRF) &nbsp;&nbsp;**-->** ``<My Documents>``/Arduino/SoftRF <br>
+    [libraries](https://github.com/lyusupov/SoftRF/tree/master/software/firmware/source/libraries) **-->** ``<My Documents>``/Arduino/libraries <br>
+
+7. start **Arduino** application again
+8. open **SoftRF** sketch from _File_ -> _Open_ menu
+9. _Sketch_ -> _Upload_
+
+<br>
+
+## RP2040
+
+1. Follow [these official instructions](https://github.com/earlephilhower/arduino-pico#installing-via-arduino-boards-manager)
+  to install Arduino IDE and [latest **stable** Raspberry Pi Pico Arduino core, for all RP2040 boards](https://github.com/earlephilhower/arduino-pico/releases/tag/3.8.0) (3.8.0)
+2. open ``<My Documents>`` (Windows) , ``<Home>`` (Linux) or ``<Documents>`` (MacOS) directory
+3. create **Arduino** sub-directory
+4. transfer full content of **SoftRF** and **libraries** GitHub folders into the sub-directory:
+
+    [SoftRF](https://github.com/lyusupov/SoftRF/tree/master/software/firmware/source/SoftRF) &nbsp;&nbsp;**-->** ``<My Documents>``/Arduino/SoftRF <br>
+    [libraries](https://github.com/lyusupov/SoftRF/tree/master/software/firmware/source/libraries) **-->** ``<My Documents>``/Arduino/libraries <br>
+
+5. start **Arduino** application
+6. open **SoftRF** sketch from _File_ -> _Open_ menu
+7. For RAK11310 WisBlock Core:<br>
+   &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;Select _Tools_ -> _Board_ -> _Generic_ _RP2040_<br>
+   For Raspberry Pi Pico with Waveshare modules:<br>
+   &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;Select _Tools_ -> _Board_ -> _Raspberry_ _Pi_ _Pico_<br>
+8. Select _Tools_ -> _Flash_ _Size_ -> _2MB_ _(Sketch:_ _1MB,_ _FS:_ _1MB)_
+9. Select _Tools_ -> _USB_ _Stack_ -> _Adafruit_ _TinyUSB_
+10. try to build and upload using _Sketch_ -> _Upload_
+
+<br>
+
+## RA4M1
+
+1. Follow [these official instructions](https://docs.arduino.cc/tutorials/uno-r4-wifi/r4-wifi-getting-started/)
+  to install Arduino IDE and latest Renesas Core
+2. Become familiar with IDE and **Arduino Uno R4 WiFi** by building and uploading of a basic **Blink** sketch:<br>
+
+    _File_ -> _Examples_ -> _01.Basics_ -> _Blink_ <br>
+
+    then<br>
+
+    _Sketch_ -> _Upload_
+
+3. When you are done with the lesson, close your **Arduino** application
+4. open ``<My Documents>`` (Windows) , ``<Home>`` (Linux) or ``<Documents>`` (MacOS) directory
+5. create **Arduino** sub-directory
+6. transfer full content of **SoftRF** and **libraries** GitHub folders into the sub-directory:
+
+    [SoftRF](https://github.com/lyusupov/SoftRF/tree/master/software/firmware/source/SoftRF) &nbsp;&nbsp;**-->** ``<My Documents>``/Arduino/SoftRF <br>
+    [libraries](https://github.com/lyusupov/SoftRF/tree/master/software/firmware/source/libraries) **-->** ``<My Documents>``/Arduino/libraries <br>
+
+7. start **Arduino** application again
+8. open **SoftRF** sketch from _File_ -> _Open_ menu
+9. _Sketch_ -> _Upload_
+
+<br>
+
+## RP2350
+
+1. Follow [these official instructions](https://github.com/earlephilhower/arduino-pico#installing-via-arduino-boards-manager)
+  to install Arduino IDE and [latest **stable** Raspberry Pi Pico Arduino core, for all RP2XXX boards](https://github.com/earlephilhower/arduino-pico/releases/tag/4.5.1) (4.5.1)
+2. open ``<My Documents>`` (Windows) , ``<Home>`` (Linux) or ``<Documents>`` (MacOS) directory
+3. create **Arduino** sub-directory
+4. transfer full content of **SoftRF** and **libraries** GitHub folders into the sub-directory:
+
+    [SoftRF](https://github.com/lyusupov/SoftRF/tree/master/software/firmware/source/SoftRF) &nbsp;&nbsp;**-->** ``<My Documents>``/Arduino/SoftRF <br>
+    [libraries](https://github.com/lyusupov/SoftRF/tree/master/software/firmware/source/libraries) **-->** ``<My Documents>``/Arduino/libraries <br>
+
+5. start **Arduino** application
+6. open **SoftRF** sketch from _File_ -> _Open_ menu
+7. For Raspberry Pi Pico 2W:<br>
+   &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;Select _Tools_ -> _Board_ -> _Raspberry_ _Pi_ _Pico_ _2W_<br>
+8. Select _Tools_ -> _Flash_ _Size_ -> _4MB_ _(Sketch:_ _1MB,_ _FS:_ _3MB)_
+9. Select _Tools_ -> _USB_ _Stack_ -> _Adafruit_ _TinyUSB_
+10. Select _Tools_ -> _IP/Bluetooth_ _Stack_ -> _IPv4_ _+_ _Bluetooth_
+11. try to build and upload using _Sketch_ -> _Upload_
+
+<br>
+
+## Luckfox Lyra
+
+Although CLI application's source code for Lyra Edition is located [at the same place](https://github.com/lyusupov/SoftRF/tree/master/software/firmware/source)<br>
+and is shared with other SoftRF platforms - build instructions for the code are different.
+
+This build has to be done on a Luckfox Lyra host.<br>
+Make sure that basic development packages (such as: binutils, g++, GNU make & etc) are installed.<br>
+
+1. transfer full content of **SoftRF** and **libraries** GitHub folders into a temporary build directory:
+
+    [SoftRF](https://github.com/lyusupov/SoftRF/tree/master/software/firmware/source/SoftRF) &nbsp;&nbsp;**-->** ``<your path>``/SoftRF <br>
+    [libraries](https://github.com/lyusupov/SoftRF/tree/master/software/firmware/source/libraries) **-->** ``<your path>``/libraries <br>
+
+2. change directory on ``<your path>``/SoftRF and execute **make** as follows:<br>
+
+```
+pi@raspberrypi: $ make lyra
+(cd ../libraries/bcm2835/src/../ ; ./configure ; make)
+checking for a BSD-compatible install... /usr/bin/install -c
+checking whether build environment is sane... yes
+checking for a thread-safe mkdir -p... /bin/mkdir -p
+checking for gawk... no
+
+< ... skipped ... >
+```
+
+As a result of the build, one program binary will become created:
+- **SoftRF** - the program code designed to work with Luckfox Lyra's primary SPI bus;
+
+<br>
+
+## nRF54L15
+
+1. Follow [these instructions](https://github.com/lolren/nrf54-arduino-core?tab=readme-ov-file#-quick-install)
+  to install Arduino IDE and [nRF54L Arduino Core](https://github.com/lolren/nrf54-arduino-core/releases) (0.9.167)
+2. open ``<My Documents>`` (Windows) , ``<Home>`` (Linux) or ``<Documents>`` (MacOS) directory
+3. create **Arduino** sub-directory
+4. transfer full content of **SoftRF** and **libraries** GitHub folders into the sub-directory:
+
+    [SoftRF](https://github.com/lyusupov/SoftRF/tree/master/software/firmware/source/SoftRF) &nbsp;&nbsp;**-->** ``<My Documents>``/Arduino/SoftRF <br>
+    [libraries](https://github.com/lyusupov/SoftRF/tree/master/software/firmware/source/libraries) **-->** ``<My Documents>``/Arduino/libraries <br>
+
+5. start **Arduino** application
+6. open **SoftRF** sketch from _File_ -> _Open_ menu
+7. Select _Tools_ -> _Board_ ->  _XIAO_ _nRF54L15_ _(Nrf54L15-Clean-Implementation)_
+8. Select _Tools_ -> _Upload Method_ ->  _pyOCD_ _(CMSIS-DAP)_
+9. try to build and upload using _Sketch_ -> _Upload_
+
+<br>

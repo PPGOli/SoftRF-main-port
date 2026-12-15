@@ -1,6 +1,6 @@
 /*
  * EEPROMHelper.cpp
- * Copyright (C) 2019-2022 Linar Yusupov
+ * Copyright (C) 2019-2026 Linar Yusupov
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -17,6 +17,13 @@
  */
 
 #include "SoCHelper.h"
+
+#if defined(EXCLUDE_EEPROM)
+void EEPROM_setup()    {}
+void EEPROM_defaults() {}
+void EEPROM_store()    {}
+#else
+
 #include "EEPROMHelper.h"
 #include "EPDHelper.h"
 #include "TrafficHelper.h"
@@ -31,6 +38,8 @@ settings_t *settings;
 
 void EEPROM_setup()
 {
+  int cmd = EEPROM_EXT_LOAD;
+
   if (!SoC->EEPROM_begin(sizeof(eeprom_t)))
   {
     Serial.print(F("ERROR: Failed to initialize "));
@@ -48,17 +57,21 @@ void EEPROM_setup()
     Serial.println(F("WARNING! User defined settings are not initialized yet. Loading defaults..."));
 
     EEPROM_defaults();
+    cmd = EEPROM_EXT_DEFAULTS;
   } else {
     Serial.print(F("EEPROM version: "));
-    Serial.println(eeprom_block.field.version);
+    Serial.println((unsigned long) eeprom_block.field.version);
 
     if (eeprom_block.field.version != SKYVIEW_EEPROM_VERSION) {
       Serial.println(F("WARNING! Version mismatch of user defined settings. Loading defaults..."));
 
       EEPROM_defaults();
+      cmd = EEPROM_EXT_DEFAULTS;
     }
   }
   settings = &eeprom_block.field.settings;
+
+  SoC->EEPROM_extension(cmd);
 }
 
 void EEPROM_defaults()
@@ -68,16 +81,25 @@ void EEPROM_defaults()
 
   if (SoC->id == SOC_ESP8266)
     eeprom_block.field.settings.adapter       = ADAPTER_NODEMCU;
+  else if (SoC->id == SOC_ESP32C3 || SoC->id == SOC_ESP32C5 ||
+           SoC->id == SOC_ESP32C6)
+    eeprom_block.field.settings.adapter       = ADAPTER_WAVESHARE_ESP32;
+  else if (SoC->id == SOC_ESP32P4)
+    eeprom_block.field.settings.adapter       = ADAPTER_WAVESHARE_PI_HAT_2_7;
+  else if (SoC->id == SOC_RP2040     || SoC->id == SOC_RP2350_RISC ||
+           SoC->id == SOC_RP2350_ARM || SoC->id == SOC_ESP32S3     ||
+           SoC->id == SOC_RK3506)
+    eeprom_block.field.settings.adapter       = ADAPTER_WAVESHARE_PICO_2_7_V2;
   else
 #if defined(BUILD_SKYVIEW_HD)
     eeprom_block.field.settings.adapter       = ADAPTER_TTGO_T5_4_7;
 #else
     eeprom_block.field.settings.adapter       = ADAPTER_TTGO_T5S;
-#endif
+#endif /* BUILD_SKYVIEW_HD */
 
-  eeprom_block.field.settings.connection      = CON_SERIAL;
-  eeprom_block.field.settings.bridge          = BRIDGE_NONE;
+  eeprom_block.field.settings.connection      = CON_SERIAL_MAIN;
   eeprom_block.field.settings.baudrate        = B38400;
+  eeprom_block.field.settings.rotate          = ROTATE_0;
   eeprom_block.field.settings.protocol        = PROTOCOL_NMEA;
   eeprom_block.field.settings.orientation     = DIRECTION_NORTH_UP;
 
@@ -89,10 +111,17 @@ void EEPROM_defaults()
   eeprom_block.field.settings.zoom            = ZOOM_MEDIUM;
   eeprom_block.field.settings.adb             = DB_NONE;
   eeprom_block.field.settings.idpref          = ID_REG;
-  eeprom_block.field.settings.voice           = VOICE_ADVISE;
+
+#if !defined(EXCLUDE_AUDIO)
+  if (SoC->id != SOC_RP2040)
+    eeprom_block.field.settings.voice         = VOICE_1;
+  else
+#endif /* EXCLUDE_AUDIO */
+    eeprom_block.field.settings.voice         = VOICE_OFF;
+
   eeprom_block.field.settings.aghost          = ANTI_GHOSTING_OFF;
 
-  eeprom_block.field.settings.filter          = TRAFFIC_FILTER_500M;
+  eeprom_block.field.settings.filter          = TRAFFIC_FILTER_OFF;
   eeprom_block.field.settings.power_save      = POWER_SAVE_NONE;
   eeprom_block.field.settings.team            = 0;
 }
@@ -103,5 +132,7 @@ void EEPROM_store()
     EEPROM.write(i, eeprom_block.raw[i]);  
   }
 
-  EEPROM.commit();
+  EEPROM_commit();
 }
+
+#endif /* EXCLUDE_EEPROM */

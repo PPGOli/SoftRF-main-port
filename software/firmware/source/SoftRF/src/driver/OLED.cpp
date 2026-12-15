@@ -1,6 +1,6 @@
 /*
  * OLEDHelper.cpp
- * Copyright (C) 2019-2022 Linar Yusupov
+ * Copyright (C) 2019-2026 Linar Yusupov
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -20,35 +20,37 @@
 
 #if defined(USE_OLED)
 
+#if defined(ARDUINO) || defined(HACKRF_ONE)
 #include <Wire.h>
+#endif /* ARDUINO */
+
+#if (defined(RASPBERRY_PI) || defined(LUCKFOX_LYRA)) && defined(USE_LGPIO)
+#include <raspi/Wire.h>
+#endif /* RASPBERRY_PI */
 
 #include "OLED.h"
 
-#include "Settings.h"
 #include "RF.h"
-#include "../protocol/radio/ES1090.h"
-#include "../protocol/data/NMEA.h"
 #include "LED.h"
 #include "GNSS.h"
 #include "Baro.h"
 #include "Battery.h"
 #include "../TrafficHelper.h"
 #include "../system/Time.h"
-#include "WiFi.h"
 
 enum
 {
-  OLED_PAGE_SETTINGS,
   OLED_PAGE_RADIO,
+  OLED_PAGE_OTHER,
+#if defined(ENABLE_OLED_TEXT_PAGE)
+  OLED_PAGE_TEXT,
+#endif /* ENABLE_OLED_TEXT_PAGE */
 #if !defined(EXCLUDE_OLED_BARO_PAGE)
   OLED_PAGE_BARO,
 #endif /* EXCLUDE_OLED_BARO_PAGE */
-#if !defined(EXCLUDE_OLED_ACFT_PAGE)
-  OLED_PAGE_ACFT,
-#endif /* EXCLUDE_OLED_ACFT_PAGE */
-#if !defined(EXCLUDE_OLED_WIFI_PAGE)
-  OLED_PAGE_WIFI,
-#endif /* EXCLUDE_OLED_WIFI_PAGE */
+#if !defined(EXCLUDE_IMU)
+  OLED_PAGE_IMU,
+#endif /* EXCLUDE_IMU */
   OLED_PAGE_COUNT
 };
 
@@ -62,36 +64,28 @@ enum
   OLED_049_PAGE_ACFTS,
   OLED_049_PAGE_UPTIME,
   OLED_049_PAGE_VOLTAGE,
+#if !defined(EXCLUDE_IMU)
+  OLED_049_PAGE_IMU,
+#endif /* EXCLUDE_IMU */
   OLED_049_PAGE_COUNT
 };
 #endif /* EXCLUDE_OLED_049 */
 
-#if defined(CONFIG_IDF_TARGET_ESP32S3)
-U8X8_SSD1306_128X64_NONAME_HW_I2C     u8x8_i2c(U8X8_PIN_NONE);
-#else
-U8X8_SSD1306_128X64_NONAME_HW_I2C     u8x8_i2c(U8X8_PIN_NONE, SOC_GPIO_PIN_TBEAM_SCL, SOC_GPIO_PIN_TBEAM_SDA);
-U8X8_SSD1306_128X64_NONAME_2ND_HW_I2C u8x8_i2c2(U8X8_PIN_NONE, TTGO_V2_OLED_PIN_SCL, TTGO_V2_OLED_PIN_SDA);
-#endif
+U8X8_OLED_I2C_BUS_TYPE u8x8_i2c(U8X8_PIN_NONE);
 
-U8X8 *u8x8 = NULL;
+U8X8 *u8x8                          = NULL;
+uint8_t OLED_flip                   = 0;
+bool OLED_display_titles            = false;
+bool OLED_busy                      = false;
 
-static bool OLED_display_titles = false;
 static uint32_t prev_tx_packets_counter = (uint32_t) -1;
 static uint32_t prev_rx_packets_counter = (uint32_t) -1;
-static uint32_t prev_adsb_packets_counter = (uint32_t) -1;
-static uint32_t prev_fanet_packets_counter = (uint32_t) -1;
-static bool prev_rx1090found = false;
-// extern uint32_t tx_packets_counter, rx_packets_counter, adsb_packets_counter;
 
 static uint32_t prev_acrfts_counter = (uint32_t) -1;
 static uint32_t prev_sats_counter   = (uint32_t) -1;
 static uint32_t prev_uptime_minutes = (uint32_t) -1;
 static int32_t  prev_voltage        = (uint32_t) -1;
-static char     prev_fix            = ' ';
-static int8_t   prev_band           = -1;
-static int8_t   prev_type           = -1;
-static int8_t   prev_min            = -1;
-static int8_t   prev_maxrssi        = 0;
+static int8_t   prev_fix            = (uint8_t)  -1;
 
 #if !defined(EXCLUDE_OLED_BARO_PAGE)
 static int32_t  prev_altitude       = (int32_t)   -10000;
@@ -99,6 +93,16 @@ static int32_t  prev_temperature    = (int32_t)   -100;
 static uint32_t prev_pressure       = (uint32_t)  -1;
 static int32_t  prev_cdr            = (int32_t)   -10000; /* climb/descent rate */
 #endif /* EXCLUDE_OLED_BARO_PAGE */
+
+#if !defined(EXCLUDE_MAG)
+int32_t MAG_heading                 = 0;
+static int32_t  prev_heading        = (int32_t) -10000;
+#endif /* EXCLUDE_MAG */
+
+#if !defined(EXCLUDE_IMU)
+int32_t IMU_g_x10                   = 0;
+static int32_t  prev_g_x10          = (int32_t) -10000;
+#endif /* EXCLUDE_IMU */
 
 unsigned long OLEDTimeMarker = 0;
 
@@ -113,40 +117,27 @@ const char *ISO3166_CC[] = {
   [RF_BAND_UK]   = "UK",
   [RF_BAND_IN]   = "IN",
   [RF_BAND_IL]   = "IL",
-  [RF_BAND_KR]   = "KR"
+  [RF_BAND_KR]   = "KR",
+  [RF_BAND_RSVD] = "R "
 };
 
-const char *aircraft_type_lbl[] = {
-  [AIRCRAFT_TYPE_UNKNOWN]    = "--",
-  [AIRCRAFT_TYPE_GLIDER]     = "GL",
-  [AIRCRAFT_TYPE_TOWPLANE]   = "TP",
-  [AIRCRAFT_TYPE_HELICOPTER] = "HC",
-  [AIRCRAFT_TYPE_PARACHUTE]  = "PC",
-  [AIRCRAFT_TYPE_DROPPLANE]  = "DP",
-  [AIRCRAFT_TYPE_HANGGLIDER] = "HG",
-  [AIRCRAFT_TYPE_PARAGLIDER] = "PG",
-  [AIRCRAFT_TYPE_POWERED]    = "PP",
-  [AIRCRAFT_TYPE_JET]        = "JT",
-  [AIRCRAFT_TYPE_UFO]        = "UF",
-  [AIRCRAFT_TYPE_BALLOON]    = "BL",
-  [AIRCRAFT_TYPE_ZEPPELIN]   = "ZP",
-  [AIRCRAFT_TYPE_UAV]        = "DR",
-  [AIRCRAFT_TYPE_RESERVED]   = "--",
-  [AIRCRAFT_TYPE_STATIC]     = "ST",
-  [AIRCRAFT_TYPE_WINCH]      = "WI"
-};
-
+const char SoftRF_text1[]  = "SoftRF";
+const char SoftRF_text2[]  = "and";
+const char SoftRF_text3[]  = "LilyGO";
+const char SoftRF_text4[]  = "Elecrow";
 const char ID_text[]       = "ID";
 const char PROTOCOL_text[] = "PROTOCOL";
-const char TX_text[]       = "TX";
-const char TX_low_text[]   = "tx";
 const char RX_text[]       = "RX";
+const char TX_text[]       = "TX";
 const char ACFTS_text[]    = "ACFTS";
 const char SATS_text[]     = "SATS";
 const char FIX_text[]      = "FIX";
-const char TYP_text[]      = "TYP";
-const char BND_text[]      = "BND";
+const char UPTIME_text[]   = "UPTIME";
 const char BAT_text[]      = "BAT";
+
+#if defined(ENABLE_OLED_TEXT_PAGE)
+const char OCLK_text[]     = "o'clock";
+#endif /* ENABLE_OLED_TEXT_PAGE */
 
 #if !defined(EXCLUDE_OLED_BARO_PAGE)
 const char ALT_text[]      = "ALT M";
@@ -155,16 +146,104 @@ const char PRES_text[]     = "PRES MB";
 const char CDR_text[]      = "CDR FPM";
 #endif /* EXCLUDE_OLED_BARO_PAGE */
 
+
+#if !defined(EXCLUDE_IMU)
+const char G_load_text[]   = "G load";
+#endif /* EXCLUDE_IMU */
+
 static const uint8_t Dot_Tile[] = { 0x00, 0x00, 0x00, 0x18, 0x18, 0x00, 0x00, 0x00 };
 
-static uint8_t OLED_current_page = OLED_PAGE_SETTINGS;
+static uint8_t OLED_current_page = OLED_PAGE_RADIO;
 static uint8_t page_count        = OLED_PAGE_COUNT;
-static bool showing_message = false;
 
-//byte OLED_setup()
-// done in ESP32.cpp ESP32_Display_setup() instead
+byte OLED_setup() {
 
-static void OLED_settings()
+  byte rval = DISPLAY_NONE;
+  bool oled_probe = false;
+
+#if defined(plat_oled_probe_func)
+  oled_probe = plat_oled_probe_func();
+#else
+  /* SSD1306 I2C OLED probing */
+  Wire.begin();
+  Wire.beginTransmission(SSD1306_OLED_I2C_ADDR);
+  oled_probe = (Wire.endTransmission() == 0);
+#endif /* plat_oled_probe_func */
+  if (oled_probe)
+  {
+    u8x8 = &u8x8_i2c;
+    rval = (hw_info.model == SOFTRF_MODEL_MINI     ? DISPLAY_OLED_HELTEC :
+            hw_info.model == SOFTRF_MODEL_BRACELET ? DISPLAY_OLED_0_49   :
+            hw_info.model == SOFTRF_MODEL_DECENT   ? DISPLAY_OLED_1_3    :
+            hw_info.model == SOFTRF_MODEL_STYLUS   ? DISPLAY_OLED_0_49   :
+            hw_info.model == SOFTRF_MODEL_CARD_MK2 ? DISPLAY_OLED_0_49   :
+            DISPLAY_OLED_TTGO);
+  }
+
+  if (u8x8) {
+    u8x8->begin();
+    u8x8->setFlipMode(OLED_flip);
+    u8x8->setFont(u8x8_font_chroma48medium8_r);
+
+    switch (rval)
+    {
+#if !defined(EXCLUDE_OLED_049)
+    case DISPLAY_OLED_0_49:
+
+      u8x8->setContrast(255);
+
+      u8x8->draw2x2Glyph(4,  4, SoftRF_text3[0]);
+      u8x8->draw2x2Glyph(6,  4, SoftRF_text3[1]);
+      u8x8->draw2x2Glyph(8,  4, SoftRF_text3[2]);
+      u8x8->draw2x2Glyph(10, 4, SoftRF_text3[3]);
+      u8x8->draw2x2Glyph(6,  6, SoftRF_text3[4]);
+      u8x8->draw2x2Glyph(8,  6, SoftRF_text3[5]);
+
+      delay(2000);
+
+      u8x8->clear();
+      u8x8->draw2x2String( 5, 5, SoftRF_text2);
+
+      delay(2000);
+
+      u8x8->clear();
+      u8x8->draw2x2Glyph(4,  4, SoftRF_text1[0]);
+      u8x8->draw2x2Glyph(6,  4, SoftRF_text1[1]);
+      u8x8->draw2x2Glyph(8,  4, SoftRF_text1[2]);
+      u8x8->draw2x2Glyph(10, 4, SoftRF_text1[3]);
+      u8x8->draw2x2Glyph(6,  6, SoftRF_text1[4]);
+      u8x8->draw2x2Glyph(8,  6, SoftRF_text1[5]);
+
+      OLED_current_page = OLED_049_PAGE_SATS_TX;
+      page_count        = OLED_049_PAGE_COUNT;
+      break;
+#endif /* EXCLUDE_OLED_049 */
+    case DISPLAY_OLED_TTGO:
+    case DISPLAY_OLED_HELTEC:
+    case DISPLAY_OLED_1_3:
+    default:
+      uint8_t shift_y = (hw_info.model == SOFTRF_MODEL_DONGLE ? 1 : 0);
+
+      u8x8->draw2x2String( 2, 2 - shift_y, SoftRF_text1);
+
+      if (shift_y) {
+        u8x8->drawString   ( 6, 3, SoftRF_text2);
+        u8x8->draw2x2String( 2, 4, SoftRF_text3);
+      }
+
+      u8x8->drawString   ( 3, 6 + shift_y, SOFTRF_FIRMWARE_VERSION);
+      u8x8->drawString   (11, 6 + shift_y, ISO3166_CC[settings->band]);
+
+      break;
+    }
+  }
+
+  OLEDTimeMarker = millis();
+
+  return rval;
+}
+
+static void OLED_radio()
 {
   char buf[16];
   uint32_t disp_value;
@@ -178,50 +257,143 @@ static void OLED_settings()
     snprintf (buf, sizeof(buf), "%06X", ThisAircraft.addr);
     u8x8->draw2x2String(0, 2, buf);
 
-    if (settings->debug_flags & DEBUG_SIMULATE) {
-        u8x8->drawString(11, 1, "SIM");
-    } else if (dual_protocol != RF_SINGLE_PROTOCOL) {
-        u8x8->drawString(7, 1, dual_protocol_lbl[dual_protocol]);
-    } else if (settings->altprotocol != RF_PROTOCOL_NONE) {
-        const char *protostr = protocol_lbl(settings->rf_protocol, settings->altprotocol);
-        u8x8->drawString(11, 1, protostr);
+    u8x8->drawString(8, 1, PROTOCOL_text);
+
+    u8x8->draw2x2Glyph(14, 2, Protocol_ID[ThisAircraft.protocol][0]);
+
+    u8x8->drawString(1, 5, RX_text);
+
+    u8x8->drawString(9, 5, TX_text);
+
+    if ((settings->power_save & POWER_SAVE_NORECEIVE) &&
+        (hw_info.rf == RF_IC_SX1276 ||
+         hw_info.rf == RF_IC_SX1262 ||
+         hw_info.rf == RF_IC_LR1121 ||
+         hw_info.rf == RF_IC_LR2021 ||
+         hw_info.rf == RF_IC_SA8X8)) {
+      u8x8->draw2x2String(0, 6, "OFF");
+      prev_rx_packets_counter = rx_packets_counter;
     } else {
-        u8x8->drawString(8, 1, PROTOCOL_text);
+      prev_rx_packets_counter = (uint32_t) -1;
     }
 
-    char c = Protocol_ID[ThisAircraft.protocol][0];
-    if (settings->relay >= RELAY_ONLY)
-        c = 'R';
-    else if (dual_protocol != RF_SINGLE_PROTOCOL)
-        c = 'D';
-    else if (ThisAircraft.protocol == RF_PROTOCOL_LATEST)   // keep 'L' for Legacy
-        c = 'T';
-    else if (ThisAircraft.protocol == RF_PROTOCOL_ADSB_1090)  // 'A' for ADS-L
-        c = 'S';
-    u8x8->draw2x2Glyph(14, 2, c);
-
-    u8x8->drawString( 0, 5, BND_text);
-    u8x8->drawString( 5, 5, TYP_text);
-    u8x8->drawString(12, 5, BAT_text);
-
-    //u8x8->drawTile  (4, 6, 1, (uint8_t *) Dot_Tile);
-    //u8x8->drawTile  (4, 7, 1, (uint8_t *) Dot_Tile);
-
-    u8x8->drawGlyph (13, 7, '.');
-
-    prev_uptime_minutes = (uint32_t) -1;
-    prev_voltage        = (uint32_t) -1;
-    prev_band           = -1;
-    prev_type           = -1;
+    if (settings->mode        == SOFTRF_MODE_RECEIVER  ||
+        settings->rf_protocol == RF_PROTOCOL_ADSB_1090 ||
+        settings->rf_protocol == RF_PROTOCOL_ADSB_UAT  ||
+        settings->txpower     == RF_TX_POWER_OFF) {
+      u8x8->draw2x2String(8, 6, "OFF");
+      prev_tx_packets_counter = tx_packets_counter;
+    } else {
+      prev_tx_packets_counter = (uint32_t) -1;
+    }
 
     OLED_display_titles = true;
   }
 
-#if 0
-  uint32_t uptime_minutes = millis() / 60000;
+  if (rx_packets_counter != prev_rx_packets_counter) {
+    disp_value = rx_packets_counter % 1000;
+    itoa(disp_value, buf, 10);
+
+    if (disp_value < 10) {
+      strcat_P(buf,PSTR("  "));
+    } else {
+      if (disp_value < 100) {
+        strcat_P(buf,PSTR(" "));
+      };
+    }
+
+    u8x8->draw2x2String(0, 6, buf);
+    prev_rx_packets_counter = rx_packets_counter;
+  }
+  if (tx_packets_counter != prev_tx_packets_counter) {
+    disp_value = tx_packets_counter % 1000;
+    itoa(disp_value, buf, 10);
+
+    if (disp_value < 10) {
+      strcat_P(buf,PSTR("  "));
+    } else {
+      if (disp_value < 100) {
+        strcat_P(buf,PSTR(" "));
+      };
+    }
+
+    u8x8->draw2x2String(8, 6, buf);
+    prev_tx_packets_counter = tx_packets_counter;
+  }
+}
+
+static void OLED_other()
+{
+  char buf[16];
+  uint32_t disp_value;
+
+  if (!OLED_display_titles) {
+
+    u8x8->clear();
+
+    u8x8->drawString( 1, 1, ACFTS_text);
+
+    u8x8->drawString( 7, 1, SATS_text);
+
+    u8x8->drawString(12, 1, FIX_text);
+
+    u8x8->drawString( 1, 5, UPTIME_text);
+
+    u8x8->drawString(12, 5, BAT_text);
+
+    u8x8->drawTile  (4, 6, 1, (uint8_t *) Dot_Tile);
+    u8x8->drawTile  (4, 7, 1, (uint8_t *) Dot_Tile);
+
+    u8x8->drawGlyph (13, 7, '.');
+
+    prev_acrfts_counter = (uint32_t) -1;
+    prev_sats_counter   = (uint32_t) -1;
+    prev_fix            = (uint8_t)  -1;
+    prev_uptime_minutes = (uint32_t) -1;
+    prev_voltage        = (uint32_t) -1;
+
+    OLED_display_titles = true;
+  }
+
+  uint32_t acrfts_counter = Traffic_Count();
+  uint32_t sats_counter   = gnss.satellites.value();
+  uint8_t  fix            = (uint8_t) isValidGNSSFix();
+  uint32_t uptime_minutes = UpTime.minutes;
+  int32_t  voltage        = Battery_voltage() > BATTERY_THRESHOLD_INVALID ?
+                              (int) (Battery_voltage() * 10.0) : 0;
+
+  if (prev_acrfts_counter != acrfts_counter) {
+    disp_value = acrfts_counter > 99 ? 99 : acrfts_counter;
+    itoa(disp_value, buf, 10);
+
+    if (disp_value < 10) {
+      strcat_P(buf,PSTR(" "));
+    }
+
+    u8x8->draw2x2String(1, 2, buf);
+    prev_acrfts_counter = acrfts_counter;
+  }
+
+  if (prev_sats_counter != sats_counter) {
+    disp_value = sats_counter > 99 ? 99 : sats_counter;
+    itoa(disp_value, buf, 10);
+
+    if (disp_value < 10) {
+      strcat_P(buf,PSTR(" "));
+    }
+
+    u8x8->draw2x2String(7, 2, buf);
+    prev_sats_counter = sats_counter;
+  }
+
+  if (prev_fix != fix) {
+    u8x8->draw2x2Glyph(12, 2, fix > 0 ? '+' : '-');
+//  u8x8->draw2x2Glyph(12, 2, '0' + fix);
+    prev_fix = fix;
+  }
+
   if (prev_uptime_minutes != uptime_minutes) {
-    uint32_t uptime_hours = uptime_minutes / 60;
-    disp_value = uptime_hours % 100;
+    disp_value = UpTime.hours; /* 0-23 */
     if (disp_value < 10) {
       buf[0] = '0';
       itoa(disp_value, buf+1, 10);
@@ -229,13 +401,11 @@ static void OLED_settings()
       itoa(disp_value, buf, 10);
     }
 
-
     u8x8->draw2x2String(0, 6, buf);
 
-    disp_value = uptime_minutes % 60;
+    disp_value = uptime_minutes;
     if (disp_value < 10) {
       buf[0] = '0';
-
       itoa(disp_value, buf+1, 10);
     } else {
       itoa(disp_value, buf, 10);
@@ -245,22 +415,6 @@ static void OLED_settings()
 
     prev_uptime_minutes = uptime_minutes;
   }
-#else
-  // uptime is not important, show band and aircraft type instead:
-  if (prev_band != settings->band) {
-    prev_band = settings->band;
-    if (prev_band >= 0 && prev_band < 11)
-      u8x8->draw2x2String(0, 6, ISO3166_CC[prev_band]);
-  }
-  if (prev_type != settings->acft_type) {
-    prev_type = settings->acft_type;
-    if (prev_type >= 0 && prev_type < 17)
-      u8x8->draw2x2String(5, 6, aircraft_type_lbl[prev_type]);
-  }
-#endif
-
-  int32_t  voltage = Battery_voltage() > BATTERY_THRESHOLD_INVALID ?
-                              (int) (Battery_voltage() * 10.0 + 0.5) : 0;
 
   if (prev_voltage != voltage) {
     if (voltage) {
@@ -279,179 +433,220 @@ static void OLED_settings()
   }
 }
 
-static void OLED_radio()
-{
-  char buf[16];
-  uint32_t disp_value;
+#if defined(ENABLE_OLED_TEXT_PAGE)
 
+#define TEXT_VIEW_LINE_LENGTH   9     /* characters */
+#define OLED_EXPIRATION_TIME    5     /* seconds */
+
+static int OLED_current = 1;
+
+const char *OLED_Aircraft_Type[] = {
+  [AIRCRAFT_TYPE_UNKNOWN]    = "Unknown ",
+  [AIRCRAFT_TYPE_GLIDER]     = " Glider ",
+  [AIRCRAFT_TYPE_TOWPLANE]   = "Towplane",
+  [AIRCRAFT_TYPE_HELICOPTER] = "Helicptr",
+  [AIRCRAFT_TYPE_PARACHUTE]  = "Parachut",
+  [AIRCRAFT_TYPE_DROPPLANE]  = "Drpplane",
+  [AIRCRAFT_TYPE_HANGGLIDER] = "Hanggldr",
+  [AIRCRAFT_TYPE_PARAGLIDER] = "Paragldr",
+  [AIRCRAFT_TYPE_POWERED]    = "Powered ",
+  [AIRCRAFT_TYPE_JET]        = " Jet    ",
+#if defined(EXCLUDE_AIR7)
+  [AIRCRAFT_TYPE_UFO]        = " UFO    ",
+#else
+  [AIRCRAFT_TYPE_GYROCOPTER] = "Gyrocptr",
+#endif /* EXCLUDE_AIR7 */
+  [AIRCRAFT_TYPE_BALLOON]    = "Balloon ",
+  [AIRCRAFT_TYPE_ZEPPELIN]   = "Zeppelin",
+  [AIRCRAFT_TYPE_UAV]        = " UAV    ",
+#if defined(EXCLUDE_AIR7)
+  [AIRCRAFT_TYPE_RESERVED]   = "Reserved",
+#else
+  [AIRCRAFT_TYPE_AIRFIELD]   = "Airfield",
+#endif /* EXCLUDE_AIR7 */
+  [AIRCRAFT_TYPE_STATIC]     = " Static "
+};
+
+static const uint8_t Up_Tile1[]   = { 0x80, 0xC0, 0xE0, 0xF0, 0xF8, 0xFC, 0xFE, 0xFF };
+static const uint8_t Up_Tile2[]   = { 0xFF, 0xFE, 0xFC, 0xF8, 0xF0, 0xE0, 0xC0, 0x80 };
+
+static const uint8_t Down_Tile1[] = { 0x01, 0x03, 0x07, 0x0F, 0x1F, 0x3F, 0x7F, 0xFF };
+static const uint8_t Down_Tile2[] = { 0xFF, 0x7F, 0x3F, 0x1F, 0x0F, 0x07, 0x03, 0x01 };
+
+static bool prev_has_data = true;
+static int prev_j         = 0;
+static int prev_current   = -1;
+static int prev_oclock    = -1;
+static int prev_dist      = -1;
+static int prev_alt       = -1;
+static uint8_t prev_type  = AIRCRAFT_TYPE_UNKNOWN;
+
+static void OLED_text()
+{
   if (!OLED_display_titles) {
 
     u8x8->clear();
 
-    u8x8->drawString( 1, 0, ACFTS_text);
-    u8x8->drawString( 7, 0, SATS_text);
-    if (settings->debug_flags & DEBUG_SIMULATE)
-        u8x8->drawString(12, 0, "SIM");
-    else
-        u8x8->drawString(12, 0, FIX_text);
-    if (settings->txpower == RF_TX_POWER_LOW)
-        u8x8->drawString(0, 4, TX_low_text);
-    else
-        u8x8->drawString(0, 4, TX_text);
-    if (settings->rx1090) {
-        u8x8->drawString(8, 4, RX_text);
-        u8x8->drawString(7, 6, "ADS");
-    } else if (settings->gdl90_in != DEST_NONE) {
-        u8x8->drawString(8, 4, RX_text);
-        u8x8->drawString(7, 6, "GDL");
-    } else if (dual_protocol == RF_FLR_FANET) {
-        u8x8->drawString(8, 4, RX_text);
-        u8x8->drawString(7, 6, "FNT");
-    } else {
-        //u8x8->drawString(10, 4, RX_text);
-        u8x8->drawString(8, 4, RX_text);
-        u8x8->drawString(7, 6, "RSS");
+    u8x8->drawGlyph (1, 0, '/');
+    u8x8->drawString(9, 1, OCLK_text);
+
+    switch (settings->band)
+    {
+    case RF_BAND_US:
+      u8x8->drawString(12, 3, "nm");
+      u8x8->drawString(12, 5, "f");
+      break;
+    case RF_BAND_EU:
+    default:
+      u8x8->drawString(12, 3, "km");
+      u8x8->drawString(12, 5, "m");
+      break;
     }
 
-    if (settings->power_save & POWER_SAVE_NORECEIVE &&
-        (hw_info.rf == RF_IC_SX1276 || hw_info.rf == RF_IC_SX1262)) {
-      u8x8->draw2x2String(10, 4, "OFF");
-      prev_rx_packets_counter = rx_packets_counter;
-    } else {
-      prev_rx_packets_counter = (uint32_t) -1;
-    }
-
-    prev_adsb_packets_counter  = -1;
-    prev_fanet_packets_counter = -1;
-
-    if (settings->mode        == SOFTRF_MODE_RECEIVER ||
-        settings->rf_protocol == RF_PROTOCOL_ADSB_UAT ||
-        settings->txpower     == RF_TX_POWER_OFF) {
-      u8x8->draw2x2String(0, 5, "OFF");
-      prev_tx_packets_counter = tx_packets_counter;
-    } else {
-      prev_tx_packets_counter = (uint32_t) -1;
-    }
-
-    prev_acrfts_counter = (uint32_t) -1;
-    prev_sats_counter   = (uint32_t) -1;
-    prev_fix            = ' ';
+    prev_has_data = true;
+    prev_current  = -1;
+    prev_j        = 0;
+    prev_oclock   = -1;
+    prev_dist     = -1;
+    prev_alt      = -1;
+    prev_type     = AIRCRAFT_TYPE_UNKNOWN;
 
     OLED_display_titles = true;
   }
 
-  uint32_t acrfts_counter = Traffic_Count();
-  uint32_t sats_counter   = gnss.satellites.value();
-  char fix = (isValidGNSSFix()? (leap_seconds_valid()==2? '!' : '+') : '-');
+  bool hasFix = isValidGNSSFix() || (settings->mode == SOFTRF_MODE_TXRX_TEST);
 
-  if (prev_acrfts_counter != acrfts_counter) {
-    disp_value = acrfts_counter > 99 ? 99 : acrfts_counter;
-    itoa(disp_value, buf, 10);
-    if (disp_value < 10) {
-      strcat_P(buf,PSTR(" "));
+  int j = 0;
+
+  for (int i=0; i < MAX_TRACKING_OBJECTS; i++) {
+    if (Container[i].addr && (now() - Container[i].timestamp) <= OLED_EXPIRATION_TIME) {
+
+      traffic_by_dist[j].fop = &Container[i];
+      traffic_by_dist[j].distance = Container[i].distance;
+      j++;
     }
-    u8x8->draw2x2String(1, 1, buf);
-    prev_acrfts_counter = acrfts_counter;
   }
 
-  if (prev_sats_counter != sats_counter) {
-    disp_value = sats_counter > 99 ? 99 : sats_counter;
-    itoa(disp_value, buf, 10);
-    if (disp_value < 10) {
-      strcat_P(buf,PSTR(" "));
-    }
-    u8x8->draw2x2String(7, 1, buf);
-    prev_sats_counter = sats_counter;
-  }
+  if (hasFix && j > 0) {
+    float distance;
+    int disp_alt;
 
-  if (prev_fix != fix) {
-    u8x8->draw2x2Glyph(12, 1, fix);
-    prev_fix = fix;
-  }
+    qsort(traffic_by_dist, j, sizeof(traffic_by_dist_t), traffic_cmp_by_distance);
 
-  bool show_adsb = false;
-  bool show_fanet = false;
-  if (settings->rx1090 != ADSB_RX_NONE || settings->gdl90_in != DEST_NONE)
-      show_adsb = true;
-  else if (dual_protocol == RF_FLR_FANET)
-      show_fanet = true;
-
-  if (rx_packets_counter != prev_rx_packets_counter) {
-    disp_value = rx_packets_counter % 1000;
-    itoa(disp_value, buf, 10);
-    if (disp_value < 10) {
-      strcat_P(buf,PSTR("  "));
-    } else {
-      if (disp_value < 100) {
-        strcat_P(buf,PSTR(" "));
-      };
-    }
-    //u8x8->draw2x2String(10, ((settings->rx1090 || (settings->gdl90_in != DEST_NONE))? 4 : 5), buf);
-    u8x8->draw2x2String(10, 4, buf);
-    prev_rx_packets_counter = rx_packets_counter;
-  }
-
-  if (show_adsb) {
-    if (adsb_packets_counter != prev_adsb_packets_counter || prev_rx1090found != rx1090found) {
-      if (rx1090found) {
-          disp_value = adsb_packets_counter % 1000;
-          itoa(disp_value, buf, 10);
-          if (disp_value < 10) {
-              strcat_P(buf,PSTR("  "));
-          } else if (disp_value < 100) {
-              strcat_P(buf,PSTR(" "));
-          }
-          u8x8->draw2x2String(10, 6, buf);
+    if (OLED_current > j) {
+      if (prev_j > j) {
+        OLED_current = j;
       } else {
-          u8x8->draw2x2String(10, 6, "---");
+        OLED_current = 1;
       }
-      prev_adsb_packets_counter = adsb_packets_counter;
-      prev_rx1090found = rx1090found;
     }
-  } else if (show_fanet) {
-    if (fanet_packets_counter != prev_fanet_packets_counter) {
-      disp_value = fanet_packets_counter % 1000;
-      itoa(disp_value, buf, 10);
-      if (disp_value < 10) {
-          strcat_P(buf,PSTR("  "));
-      } else if (disp_value < 100) {
-          strcat_P(buf,PSTR(" "));
-      }
-      u8x8->draw2x2String(10, 6, buf);
-      prev_fanet_packets_counter = fanet_packets_counter;
-    }
-  } else {   // show RSSI
-    if (maxrssi != prev_maxrssi) {
-      if (maxrssi < 0) {
-        disp_value = maxrssi;
-        if (disp_value < -99)
-            disp_value = -99;
-        itoa(disp_value, buf, 10);
-        if (disp_value > -10)
-            strcat_P(buf,PSTR(" "));
-        u8x8->draw2x2String(10, 6, buf);
-      } else {
-        u8x8->draw2x2String(10, 6, "---");
-      }
-      prev_maxrssi = maxrssi;
-    }
-  }
 
-  if (tx_packets_counter > 0 && settings->txpower == RF_TX_POWER_OFF) {   // for winch mode
-    u8x8->draw2x2String(0, 5, "OFF");
-    prev_tx_packets_counter = tx_packets_counter = 0;
-  } else if (tx_packets_counter != prev_tx_packets_counter) {
-    disp_value = tx_packets_counter % 1000;
-    itoa(disp_value, buf, 10);
-    if (disp_value < 10) {
-        strcat_P(buf,PSTR("  "));
-    } else if (disp_value < 100) {
-        strcat_P(buf,PSTR(" "));
+    int bearing = (int) traffic_by_dist[OLED_current - 1].fop->bearing;
+
+    /* This bearing is always relative to current ground track */
+//  if (ui->orientation == DIRECTION_TRACK_UP) {
+      bearing -= ThisAircraft.course;
+//  }
+
+    if (bearing < 0) {
+      bearing += 360;
     }
-    u8x8->draw2x2String(0, 5, buf);
-    prev_tx_packets_counter = tx_packets_counter;
+
+    int oclock = ((bearing + 15) % 360) / 30;
+    float RelativeVertical = traffic_by_dist[OLED_current - 1].fop->altitude -
+                                ThisAircraft.altitude;
+
+    switch (settings->band)
+    {
+    case RF_BAND_US:
+      distance = (traffic_by_dist[OLED_current - 1].distance * _GPS_MILES_PER_METER) /
+                  _GPS_MPH_PER_KNOT;
+      disp_alt = abs((int) (RelativeVertical * _GPS_FEET_PER_METER));
+      break;
+    case RF_BAND_EU:
+    default:
+      distance = traffic_by_dist[OLED_current - 1].distance / 1000.0;
+      disp_alt = abs((int) RelativeVertical);
+      break;
+    }
+
+    char info_line    [TEXT_VIEW_LINE_LENGTH];
+    char acft_id_text [TEXT_VIEW_LINE_LENGTH];
+
+    if (OLED_current != prev_current) {
+      snprintf(info_line, sizeof(info_line), "%1d", OLED_current);
+      u8x8->drawString(0, 0, info_line);
+      prev_current = OLED_current;
+    }
+
+    if (j != prev_j) {
+      snprintf(info_line, sizeof(info_line), "%1d", j);
+      u8x8->drawString(2, 0, info_line);
+      prev_j = j;
+    }
+
+    if (oclock != prev_oclock) {
+      snprintf(info_line, sizeof(info_line), "%2d", oclock == 0 ? 12 : oclock);
+      u8x8->draw2x2String(4, 0, info_line);
+      prev_oclock = oclock;
+    }
+
+    int disp_dist = (int) (distance * 10);
+    if (disp_dist > 999) { disp_dist = 999; }
+    if (disp_dist != prev_dist) {
+      snprintf(info_line, sizeof(info_line), "%2d.%1d", disp_dist / 10, disp_dist % 10);
+      u8x8->draw2x2String(3, 2, info_line);
+      prev_dist = disp_dist;
+    }
+
+    if (disp_alt > 9999) { disp_alt = 9999; }
+    if (disp_alt != prev_alt) {
+      if ((int) RelativeVertical >= 0) {
+        u8x8->drawTile (0, 4, 1, (uint8_t *) Up_Tile1);
+        u8x8->drawTile (1, 4, 1, (uint8_t *) Up_Tile2);
+        u8x8->drawGlyph(0, 5, ' ');
+        u8x8->drawGlyph(1, 5, ' ');
+      } else {
+        u8x8->drawGlyph(0, 4, ' ');
+        u8x8->drawGlyph(1, 4, ' ');
+        u8x8->drawTile (0, 5, 1, (uint8_t *) Down_Tile1);
+        u8x8->drawTile (1, 5, 1, (uint8_t *) Down_Tile2);
+      }
+      snprintf(info_line, sizeof(info_line), "%4d", disp_alt);
+      u8x8->draw2x2String(3, 4, info_line);
+      prev_alt = disp_alt;
+    }
+
+    uint8_t acft_type = traffic_by_dist[OLED_current - 1].fop->aircraft_type;
+    acft_type = acft_type > AIRCRAFT_TYPE_STATIC ? AIRCRAFT_TYPE_UNKNOWN : acft_type;
+    if (acft_type != prev_type) {
+      strncpy(acft_id_text, OLED_Aircraft_Type[acft_type], sizeof(acft_id_text));
+      u8x8->draw2x2String(0, 6, acft_id_text);
+      prev_type = acft_type;
+    }
+
+    prev_has_data = true;
+  } else {
+    if (prev_has_data) {
+      u8x8->drawString   (0, 0, "-/-");
+      u8x8->draw2x2String(4, 0, "--");
+      u8x8->draw2x2String(3, 2, "--.-");
+      u8x8->draw2x2String(0, 4, " ");
+      u8x8->draw2x2String(3, 4, "----");
+      u8x8->draw2x2String(0, 6, "        ");
+
+      prev_current  = -1;
+      prev_j        = 0;
+      prev_oclock   = -1;
+      prev_dist     = -1;
+      prev_alt      = -1;
+      prev_type     = AIRCRAFT_TYPE_UNKNOWN;
+
+      prev_has_data = false;
+    }
   }
 }
+#endif /* ENABLE_OLED_TEXT_PAGE */
 
 #if !defined(EXCLUDE_OLED_BARO_PAGE)
 static void OLED_baro()
@@ -511,8 +706,8 @@ static void OLED_baro()
 }
 #endif /* EXCLUDE_OLED_BARO_PAGE */
 
-#if !defined(EXCLUDE_OLED_WIFI_PAGE)
-static void OLED_wifi()
+#if !defined(EXCLUDE_IMU)
+static void OLED_imu()
 {
   char buf[16];
 
@@ -520,154 +715,22 @@ static void OLED_wifi()
 
     u8x8->clear();
 
-    u8x8->drawString( 0, 2, "WiFi SSID:");
-    if (WiFi.getMode() == WIFI_STA)
-        u8x8->drawString( 0, 3, WiFi.SSID().c_str());
-    else if (WiFi.getMode() == WIFI_AP)
-        u8x8->drawString( 0, 3, host_name.c_str());
-    else
-        u8x8->drawString( 2, 3, "--------");
+    u8x8->drawString( 5, 1, G_load_text);
 
-    u8x8->drawString( 0, 5, "IP address:");
-    if (WiFi.getMode() == WIFI_STA) {
-        if(WiFi.status() == WL_CONNECTED)
-            u8x8->drawString( 0, 6, WiFi.localIP().toString().c_str());
-        else
-            u8x8->drawString( 0, 6, "-not connected-");
-    } else if (WiFi.getMode() == WIFI_AP) {
-        u8x8->drawString( 0, 6, WiFi.softAPIP().toString().c_str());
-    } else {
-        u8x8->drawString( 2, 6, "--------");
-    }
+    prev_g_x10 = (int32_t) -10000;
 
     OLED_display_titles = true;
   }
+
+  int32_t disp_value = (IMU_g_x10 > 99) ? 99 : IMU_g_x10;
+
+  if (prev_g_x10 != disp_value) {
+    snprintf(buf, sizeof(buf), "%01d.%01d", disp_value / 10, disp_value % 10);
+    u8x8->draw2x2String(5, 3, buf);
+    prev_g_x10 = disp_value;
+  }
 }
-#endif /* EXCLUDE_OLED_WIFI_PAGE */
-
-#if !defined(EXCLUDE_OLED_ACFT_PAGE)
-static void OLED_acft()
-{
-  static int prev_dist = -1;
-  static int prev_alt = 9999;
-
-  static uint32_t next_ms = 0;
-  if ((OLED_display_titles == true || prev_min >= 0) && millis() < next_ms)
-    return;
-  next_ms = millis() + 3000;
-
-  static int prev_i = -1;
-  if (OLED_display_titles == false)
-      prev_i = -1;                   // inspect Container[0] first
-  if (prev_i < 0)
-      OLED_display_titles = false;  // for transition from no-traffic to traffic
-
-  char buf[16];
-  int age;
-  int i = prev_i + 1;
-  if (i >= MAX_TRACKING_OBJECTS)
-      i = 0;      // wrap around to the beginning of Container[]
-  int j = i;     // remember where we started
-  bool found = false;
-  do {
-    age = OurTime - Container[i].timestamp;
-    if (Container[i].addr != 0 && age < ENTRY_EXPIRATION_TIME) {
-        // an(other) aircraft to show
-        found = true;
-        break;
-    }
-    ++i;
-    if (i >= MAX_TRACKING_OBJECTS)
-        i = 0;   // wrap around to the beginning of Container[]
-  } while (i != j);
-
-  int minute = gnss.time.minute();
-  if (! found) {     // no aircraft to show
-      prev_i = -1;
-      if (prev_min != minute) {
-          u8x8->clear();
-          u8x8->drawString(5, 1, "UTC");
-          snprintf (buf, sizeof(buf), "%02d:%02d", gnss.time.hour(), minute);
-          u8x8->draw2x2String(2, 2, buf);
-          prev_min = minute;
-          u8x8->drawString(2, 6, "NO TRAFFIC");
-      }
-      prev_dist = -1;
-      prev_alt = 9999;
-      //OLED_display_titles = true;   // wait until next_ms
-      return;
-  }
-  prev_min = -1;
-
-  int dist = (int) (Container[i].distance * 0.001);    // kilometers
-  int rel_alt = (int) (Container[i].alt_diff * 0.01);  // hundreds of meters
-
-  if (OLED_display_titles) {
-      if (i == prev_i) {
-          if (dist != prev_dist) {
-              snprintf (buf, sizeof(buf), "%dkm", dist);
-              u8x8->drawString(1, 7, "     ");
-              u8x8->drawString(1, 7, buf);
-              prev_dist = dist;
-          }
-          if (rel_alt != prev_alt) {
-              snprintf (buf, sizeof(buf), "%s%dm", (rel_alt < 0 ? "-" : "+"), 100*abs(rel_alt));
-              u8x8->drawString(6, 7, "      ");
-              u8x8->drawString(6, 7, buf);
-              prev_alt = rel_alt;
-          }
-          snprintf (buf, sizeof(buf), "%ds", age);
-          u8x8->drawString( 13, 4, "   ");
-          u8x8->drawString( 13, 4, buf);
-          return;         // nothing else needs changing in the display
-      }
-  }
-
-  prev_i = i;
-
-  if (!OLED_display_titles) {
-      u8x8->clear();
-      u8x8->drawString(1, 1, "ID:");
-      u8x8->drawString(1, 3, "TYPE:");
-      u8x8->drawString(1, 5, "PROT:");
-      u8x8->drawString(14, 6, "#");
-      //u8x8->drawString(1, 7, "KM:");
-      prev_dist = -1;
-      prev_alt = 9999;
-      OLED_display_titles = true;
-  }
-
-  snprintf (buf, sizeof(buf), "%d", i);
-  u8x8->drawString( 15, 6, buf);
-
-  snprintf (buf, sizeof(buf), "%ds", age);
-  u8x8->drawString( 13, 4, "   ");
-  u8x8->drawString( 13, 4, buf);
-
-  if (dist != prev_dist) {
-      snprintf (buf, sizeof(buf), "%dkm", dist);
-      u8x8->drawString(1, 7, "     ");
-      u8x8->drawString(1, 7, buf);
-      prev_dist = dist;
-  }
-  if (rel_alt != prev_alt) {
-      snprintf (buf, sizeof(buf), "%s%dm", (rel_alt < 0 ? "-" : "+"), 100*abs(rel_alt));
-      u8x8->drawString(6, 7, "      ");
-      u8x8->drawString(6, 7, buf);
-      prev_alt = rel_alt;
-  }
-
-  snprintf (buf, sizeof(buf), "%06X", Container[i].addr);
-  u8x8->drawString(7, 1, buf);
-  u8x8->drawString(7, 3, aircraft_type_lbl[Container[i].aircraft_type]);
-  if (Container[i].tx_type == TX_TYPE_ADSB
-      && Container[i].protocol != RF_PROTOCOL_ADSB_1090 && Container[i].protocol != RF_PROTOCOL_GDL90)
-      u8x8->drawString(7, 5, "REL");    // relayed
-  else
-      u8x8->drawString(7, 5, Protocol_ID[Container[i].protocol]);
-}
-#endif /* EXCLUDE_OLED_ACFT_PAGE */
-
+#endif /* EXCLUDE_IMU */
 
 #if !defined(EXCLUDE_OLED_049)
 
@@ -714,7 +777,10 @@ void OLED_049_func()
       u8x8->drawString(5, 4, RX_text);
 
       if (settings->power_save & POWER_SAVE_NORECEIVE &&
-          (hw_info.rf == RF_IC_SX1276 || hw_info.rf == RF_IC_SX1262)) {
+          (hw_info.rf == RF_IC_SX1276 ||
+           hw_info.rf == RF_IC_SX1262 ||
+           hw_info.rf == RF_IC_LR1121 ||
+           hw_info.rf == RF_IC_LR2021)) {
         u8x8->draw2x2String(5, 6, "OFF");
         prev_rx_packets_counter = rx_packets_counter;
       } else {
@@ -751,8 +817,9 @@ void OLED_049_func()
 
       u8x8->drawString(10, 4, TX_text);
 
-      if (settings->mode        == SOFTRF_MODE_RECEIVER ||
-          settings->rf_protocol == RF_PROTOCOL_ADSB_UAT ||
+      if (settings->mode        == SOFTRF_MODE_RECEIVER  ||
+          settings->rf_protocol == RF_PROTOCOL_ADSB_1090 ||
+          settings->rf_protocol == RF_PROTOCOL_ADSB_UAT  ||
           settings->txpower     == RF_TX_POWER_OFF) {
         u8x8->draw2x2String(8, 6, "NA");
         prev_tx_packets_counter = tx_packets_counter;
@@ -823,16 +890,15 @@ void OLED_049_func()
       OLED_display_titles = true;
     }
 
-    uptime_minutes = millis() / 60000;
+    uptime_minutes = UpTime.minutes;
 
     if (prev_uptime_minutes != uptime_minutes) {
-      uint32_t uptime_hours = uptime_minutes / 60;
-      disp_value = uptime_hours % 100;
+      disp_value = UpTime.hours % 10; /* 0-9, 0-9, 0-3 */
       itoa(disp_value, buf, 10);
 
       u8x8->draw2x2String(5, 6, buf);
 
-      disp_value = uptime_minutes % 60;
+      disp_value = uptime_minutes;
       if (disp_value < 10) {
         buf[0] = '0';
         itoa(disp_value, buf+1, 10);
@@ -878,6 +944,31 @@ void OLED_049_func()
 
     break;
 
+#if !defined(EXCLUDE_IMU)
+  case OLED_049_PAGE_IMU:
+    if (!OLED_display_titles) {
+      u8x8->clear();
+      u8x8->drawString(5, 4, G_load_text);
+      u8x8->drawGlyph (7, 7, '.');
+      prev_g_x10          = (int32_t) -10000;
+
+      OLED_display_titles = true;
+    }
+
+    if (prev_g_x10 != IMU_g_x10) {
+        disp_value = IMU_g_x10 / 10;
+        disp_value = disp_value > 9 ? 9 : disp_value;
+        u8x8->draw2x2Glyph(5, 6, '0' + disp_value);
+
+        disp_value = IMU_g_x10 % 10;
+
+        u8x8->draw2x2Glyph(8, 6, '0' + disp_value);
+      prev_g_x10 = IMU_g_x10;
+    }
+
+    break;
+#endif /* EXCLUDE_IMU */
+
   default:
     break;
   }
@@ -887,11 +978,8 @@ void OLED_049_func()
 
 void OLED_loop()
 {
-  if (showing_message)
-      return;
-
   if (u8x8) {
-    if (isTimeToOLED()) {              // every 500 ms
+    if (isTimeToOLED() && !OLED_busy) {
 #if !defined(EXCLUDE_OLED_049)
       if (hw_info.display == DISPLAY_OLED_0_49) {
         OLED_049_func();
@@ -899,35 +987,27 @@ void OLED_loop()
 #endif /* EXCLUDE_OLED_049 */
         switch (OLED_current_page)
         {
-        case OLED_PAGE_RADIO:
-          OLED_radio();
+        case OLED_PAGE_OTHER:
+          OLED_other();
           break;
+#if defined(ENABLE_OLED_TEXT_PAGE)
+        case OLED_PAGE_TEXT:
+          OLED_text();
+          break;
+#endif /* ENABLE_OLED_TEXT_PAGE */
 #if !defined(EXCLUDE_OLED_BARO_PAGE)
         case OLED_PAGE_BARO:
           OLED_baro();
           break;
 #endif /* EXCLUDE_OLED_BARO_PAGE */
-#if !defined(EXCLUDE_OLED_WIFI_PAGE)
-        case OLED_PAGE_WIFI:
-          OLED_wifi();
+#if !defined(EXCLUDE_IMU)
+        case OLED_PAGE_IMU:
+          OLED_imu();
           break;
-#endif /* EXCLUDE_OLED_WIFI_PAGE */
-#if !defined(EXCLUDE_OLED_ACFT_PAGE)
-        case OLED_PAGE_ACFT:
-          OLED_acft();
-          break;
-#endif /* EXCLUDE_OLED_ACFT_PAGE */
-        case OLED_PAGE_SETTINGS:
+#endif /* EXCLUDE_IMU */
+        case OLED_PAGE_RADIO:
         default:
-          static uint8_t initial_count = 0;
-          if (initial_count < 16) {
-              ++initial_count;
-              if (initial_count == 16) {     // 8 seconds
-                  OLED_Next_Page();          // will display next time around the loop
-                  break;
-              }
-          }
-          OLED_settings();
+          OLED_radio();
           break;
         }
 
@@ -944,11 +1024,9 @@ void OLED_fini(int reason)
     {
 #if !defined(EXCLUDE_OLED_049)
     case DISPLAY_OLED_0_49:
-      if (reason != SOFTRF_SHUTDOWN_CHARGE) {
-        u8x8->draw2x2String(5, 5, reason == SOFTRF_SHUTDOWN_LOWBAT ? "BAT"
-                                : reason == SOFTRF_SHUTDOWN_EXTPWR ? "EXT" : "OFF");
-        delay(2000);
-      }
+      u8x8->draw2x2String(5, 5, reason == SOFTRF_SHUTDOWN_LOWBAT ?
+                                "BAT" : "OFF");
+      delay(2000);
       u8x8->noDisplay();
       break;
 #endif /* EXCLUDE_OLED_049 */
@@ -956,47 +1034,11 @@ void OLED_fini(int reason)
     case DISPLAY_OLED_HELTEC:
     case DISPLAY_OLED_1_3:
     default:
-      if (reason != SOFTRF_SHUTDOWN_CHARGE) {
-        u8x8->draw2x2String(1, 3, reason == SOFTRF_SHUTDOWN_LOWBAT ? "LOW BAT"
-                                : reason == SOFTRF_SHUTDOWN_EXTPWR ? "EXT PWR" : "  OFF  ");
-      }
+      u8x8->draw2x2String(1, 3, reason == SOFTRF_SHUTDOWN_LOWBAT ?
+                                "LOW BAT" : "  OFF  ");
       break;
     }
   }
-}
-
-void OLED_msg(const char *msg1, const char *msg2)
-{
-  if (u8x8) {
-    u8x8->clear();
-    switch (hw_info.display)
-    {
-#if !defined(EXCLUDE_OLED_049)
-    case DISPLAY_OLED_0_49:
-      if (msg1)
-        u8x8->draw2x2String(5, 3, msg1);
-      if (msg2)
-      u8x8->draw2x2String(5, 6, msg2);
-      break;
-#endif /* EXCLUDE_OLED_049 */
-    case DISPLAY_OLED_TTGO:
-    case DISPLAY_OLED_HELTEC:
-    case DISPLAY_OLED_1_3:
-    default:
-      if (msg1)
-        u8x8->draw2x2String(1, 2, msg1);
-      if (msg2)
-        u8x8->draw2x2String(1, 4, msg2);
-      break;
-    }
-    showing_message = true;
-  }
-}
-
-void OLED_no_msg()
-{
-    showing_message = false;
-    OLED_display_titles = false;   // redraw same page from before message
 }
 
 void OLED_info1()
@@ -1022,13 +1064,15 @@ void OLED_info1()
         delay(3000);
 
         const char buf[] = SOFTRF_FIRMWARE_VERSION;
-        int ndx = strlen(buf) - 3;
-        ndx = ndx < 0 ? 0 : ndx;
+        // int ndx = strlen(buf) - 3;
+        // ndx = ndx < 0 ? 0 : ndx;
+        int ndx = 0;
         u8x8->clear();
-        u8x8->drawString  (4, 4, "VERSION");
-        u8x8->draw2x2Glyph(5, 6, toupper(buf[ndx++]));
-        u8x8->draw2x2Glyph(7, 6, toupper(buf[ndx++]));
-        u8x8->draw2x2Glyph(9, 6, toupper(buf[ndx]));
+        u8x8->drawString  (  4, 4, "VERSION");
+        u8x8->draw2x2Glyph(  4, 6, toupper(buf[ndx++]));
+        u8x8->draw2x2Glyph(  6, 6, toupper(buf[ndx++]));
+        u8x8->draw2x2Glyph(  8, 6, toupper(buf[ndx++]));
+        u8x8->draw2x2Glyph( 10, 6, toupper(buf[ndx]));
 
         delay(2000);
 
@@ -1071,17 +1115,23 @@ void OLED_info2()
     case DISPLAY_OLED_HELTEC:
     case DISPLAY_OLED_1_3:
     default:
-
-      u8x8->draw2x2String( 0, 0, "RTC");
-      u8x8->draw2x2String(14, 0, hw_info.rtc != RTC_NONE ? "+" : "-");
-      u8x8->draw2x2String( 0, 2, "IMU");
-      u8x8->draw2x2String(14, 2, hw_info.imu != IMU_NONE ? "+" : "-");
-      u8x8->draw2x2String( 0, 4, "MAG");
-      u8x8->draw2x2String(14, 4, hw_info.mag != MAG_NONE ? "+" : "-");
-      u8x8->draw2x2String( 0, 6, "CARD");
-      u8x8->draw2x2String(14, 6, hw_info.storage == STORAGE_CARD ||
-                                 hw_info.storage == STORAGE_FLASH_AND_CARD ?
-                                                           "+" : "-");
+      if (hw_info.model == SOFTRF_MODEL_PRIME_MK4) {
+        u8x8->draw2x2String( 0, 0, "CARD");
+        u8x8->draw2x2String(14, 0, hw_info.storage == STORAGE_CARD ||
+                                   hw_info.storage == STORAGE_FLASH_AND_CARD ?
+                                                             "+" : "-");
+      } else {
+        u8x8->draw2x2String( 0, 0, "RTC");
+        u8x8->draw2x2String(14, 0, hw_info.rtc != RTC_NONE ? "+" : "-");
+        u8x8->draw2x2String( 0, 2, "IMU");
+        u8x8->draw2x2String(14, 2, hw_info.imu != IMU_NONE ? "+" : "-");
+        u8x8->draw2x2String( 0, 4, "MAG");
+        u8x8->draw2x2String(14, 4, hw_info.mag != MAG_NONE ? "+" : "-");
+        u8x8->draw2x2String( 0, 6, "CARD");
+        u8x8->draw2x2String(14, 6, hw_info.storage == STORAGE_CARD ||
+                                   hw_info.storage == STORAGE_FLASH_AND_CARD ?
+                                                             "+" : "-");
+      }
       break;
     }
 
@@ -1135,15 +1185,20 @@ void OLED_info3(int acfts, char *reg, char *mam, char *cn)
 void OLED_Next_Page()
 {
   if (u8x8) {
-
-    if (showing_message) {
-        //Serial.println("leaving OLED message mode");
-        showing_message = false;       // escape message mode
-        OLED_display_titles = false;   // redraw same page from before message
-        return;
-    }
-
     OLED_current_page = (OLED_current_page + 1) % page_count;
+
+#if defined(ENABLE_OLED_TEXT_PAGE)
+    if (hw_info.display   != DISPLAY_OLED_0_49        &&
+        OLED_current_page == OLED_PAGE_TEXT           &&
+        (settings->power_save & POWER_SAVE_NORECEIVE) &&
+        (hw_info.rf == RF_IC_SX1276 ||
+         hw_info.rf == RF_IC_SX1262 ||
+         hw_info.rf == RF_IC_LR1121 ||
+         hw_info.rf == RF_IC_LR2021 ||
+         hw_info.rf == RF_IC_SA8X8)) {
+      OLED_current_page = (OLED_current_page + 1) % page_count;
+    }
+#endif /* ENABLE_OLED_TEXT_PAGE */
 
 #if !defined(EXCLUDE_OLED_BARO_PAGE)
     if (hw_info.display   != DISPLAY_OLED_0_49 &&
@@ -1153,17 +1208,45 @@ void OLED_Next_Page()
     }
 #endif /* EXCLUDE_OLED_BARO_PAGE */
 
+#if !defined(EXCLUDE_IMU)
+    if (hw_info.display   != DISPLAY_OLED_0_49 &&
+        OLED_current_page == OLED_PAGE_IMU     &&
+        hw_info.imu       == IMU_NONE) {
+      OLED_current_page = (OLED_current_page + 1) % page_count;
+    }
+#endif /* EXCLUDE_IMU */
+
 #if !defined(EXCLUDE_OLED_049)
-    if (hw_info.display   == DISPLAY_OLED_0_49      &&
-        OLED_current_page == OLED_049_PAGE_ACFTS    &&
-        settings->power_save & POWER_SAVE_NORECEIVE &&
-        (hw_info.rf == RF_IC_SX1276 || hw_info.rf == RF_IC_SX1262)) {
+    if (hw_info.display   == DISPLAY_OLED_0_49        &&
+        OLED_current_page == OLED_049_PAGE_ACFTS      &&
+        (settings->power_save & POWER_SAVE_NORECEIVE) &&
+        (hw_info.rf == RF_IC_SX1276 ||
+         hw_info.rf == RF_IC_SX1262 ||
+         hw_info.rf == RF_IC_LR1121 ||
+         hw_info.rf == RF_IC_LR2021)) {
       OLED_current_page = (OLED_current_page + 1) % page_count;
     }
 #endif /* EXCLUDE_OLED_049 */
 
     OLED_display_titles = false;
-    prev_min = -1;
+  }
+}
+
+void OLED_Up()
+{
+  if (u8x8) {
+    switch (OLED_current_page)
+    {
+#if defined(ENABLE_OLED_TEXT_PAGE)
+    case OLED_PAGE_TEXT:
+      if (OLED_current < MAX_TRACKING_OBJECTS) {
+        OLED_current++;
+      } else {
+        OLED_current = 1;
+      }
+      break;
+#endif /* ENABLE_OLED_TEXT_PAGE */
+    }
   }
 }
 

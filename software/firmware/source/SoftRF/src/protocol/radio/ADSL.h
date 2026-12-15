@@ -2,7 +2,7 @@
  * Protocol_ADSL.h
  *
  * Encoder and decoder for ADS-L SRD-860 radio protocol
- * Copyright (C) 2024-2025 Linar Yusupov
+ * Copyright (C) 2024-2026 Linar Yusupov
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -22,12 +22,11 @@
 #define PROTOCOL_ADSL_H
 
 #define ADSL_PREAMBLE_TYPE   RF_PREAMBLE_TYPE_55
-#define ADSL_PREAMBLE_SIZE   2     // no longer adding an extra byte inside the BASICMAC library
+#define ADSL_PREAMBLE_SIZE   1
 
 /* IEEE  Manchester(F5724B18) = 55 99 95 A6 9A 65 A9 6A */
 #define ADSL_SYNCWORD        {0x55, 0x99, 0x95, 0xA6, 0x9A, 0x65, 0xA9, 0x6A}
 #define ADSL_SYNCWORD_SIZE   8
-#define ADSL_SYNCWORD_SKIP   2     // ignore this many bytes when receiving
 #define ADSL_PAYLOAD_SIZE    21
 #define ADSL_CRC_TYPE        RF_CHECKSUM_TYPE_CRC_MODES
 #define ADSL_CRC_SIZE        3
@@ -36,13 +35,6 @@
 
 #define ADSL_TX_INTERVAL_MIN 600 /* in ms */
 #define ADSL_TX_INTERVAL_MAX 1400
-
-// for HDR:
-#define UPLINK_SYNCWORD      {0x2D, 0xD4, 0x18}
-#define UPLINK_SYNCWORD_SIZE 3
-#define UPLINK_SYNCWORD_SKIP 0
-#define UPLINK_PREAMBLE_SIZE 16
-#define UPLINK_AIR_TIME      2 /* in ms */
 
 #include <ads-l.h>
 
@@ -53,9 +45,8 @@ typedef struct {
 } adsl_packet_t;
 
 extern const rf_proto_desc_t adsl_proto_desc;
-//extern const rf_proto_desc_t uplink_proto_desc;
 
-bool adsl_decode(void *, container_t *, ufo_t *);
-size_t adsl_encode(void *, container_t *);
+bool adsl_decode(void *, ufo_t *, ufo_t *);
+size_t adsl_encode(void *, ufo_t *);
 
 #endif /* PROTOCOL_ADSL_H */

@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2011-2025 Bill Greiman
+ * Copyright (c) 2011-2022 Bill Greiman
  * This file is part of the SdFat library for SD memory cards.
  *
  * MIT License
@@ -22,7 +22,9 @@
  * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
  * DEALINGS IN THE SOFTWARE.
  */
-#pragma once
+#ifndef upcase_h
+#define upcase_h
 #include <stdint.h>
 uint16_t toUpcase(uint16_t chr);
 uint32_t upcaseChecksum(uint16_t unicode, uint32_t checksum);
+#endif  // upcase_h

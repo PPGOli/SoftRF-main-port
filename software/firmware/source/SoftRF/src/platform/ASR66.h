@@ -1,6 +1,6 @@
 /*
  * Platform_ASR66.h
- * Copyright (C) 2022 Linar Yusupov
+ * Copyright (C) 2022-2026 Linar Yusupov
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -126,6 +126,7 @@ struct rst_info {
 #define SOC_GPIO_PIN_BUTTON   2
 
 #define EXCLUDE_WIFI
+#define EXCLUDE_ETHERNET
 #define EXCLUDE_CC13XX
 #define EXCLUDE_TEST_MODE
 #define EXCLUDE_WATCHOUT_MODE
@@ -137,6 +138,8 @@ struct rst_info {
 //#define EXCLUDE_GNSS_MTK
 #define EXCLUDE_GNSS_GOKE
 //#define EXCLUDE_GNSS_AT65
+#define EXCLUDE_GNSS_UC65
+#define EXCLUDE_GNSS_AG33
 #define EXCLUDE_LOG_GNSS_VERSION
 //#define GNSS_MASTER_ID        0xc5fb3201
 
@@ -145,7 +148,11 @@ struct rst_info {
 #define USE_NMEA_CFG             //  +    kb
 #define EXCLUDE_BMP180           //  -    kb
 //#define EXCLUDE_BMP280         //  -    kb
+#define EXCLUDE_BMP5XX           //  -    kb
+#define EXCLUDE_BME680           //  -    kb
+#define EXCLUDE_BME280AUX        //  -    kb
 #define EXCLUDE_MPL3115A2        //  -    kb
+#define EXCLUDE_SPA06            //  -    kb
 #define EXCLUDE_NRF905           //  -    kb
 #define EXCLUDE_UATM             //  -    kb
 #define EXCLUDE_MAVLINK          //  -    kb
@@ -164,6 +171,10 @@ struct rst_info {
 #define EXCLUDE_OLED_049
 //#define EXCLUDE_OLED_BARO_PAGE
 #define EXCLUDE_IMU
+
+/* Experimental */
+//#define ENABLE_ADSL
+//#define ENABLE_PROL
 
 /* trade performance for flash memory usage (-4 Kb) */
 #define cosf(x)                 cos  ((double) (x))

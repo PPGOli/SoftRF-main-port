@@ -1,6 +1,6 @@
 /*
  * GDL90Helper.cpp
- * Copyright (C) 2019-2021 Linar Yusupov
+ * Copyright (C) 2019-2026 Linar Yusupov
  *
  *
  * This program is free software: you can redistribute it and/or modify
@@ -32,14 +32,17 @@ extern "C" {
 
 #define GDL90_RINGBUF_SIZE  sizeof(gdl_message_escaped_t)
 
+unsigned long GDL90_HeartBeat_Count = 0;
+
 static unsigned long GDL90_Data_TimeMarker = 0;
 static unsigned long GDL90_HeartBeat_TimeMarker = 0;
 static unsigned long GDL90_OwnShip_TimeMarker = 0;
 static unsigned char gdl90_ringbuf[GDL90_RINGBUF_SIZE];
-static unsigned int gdl90buf_head = 0;
+static unsigned long gdl90buf_head = 0;
 static unsigned char prev_c = 0;
 
-gdl_message_t message;
+static gdl_message_t message;
+static gdl_message_escaped_t escapedMsg;
 
 gdl90_msg_heartbeat heartbeat;
 gdl90_msg_traffic_report_t gdl_traffic;
@@ -75,43 +78,51 @@ static void GDL90_Parse_Character(char c)
       return;
     } else if (prev_c == GDL90_CONTROL_ESCAPE) {
       prev_c = c;
-      c ^= GDL90_ESCAPE_BYTE;
+      gdl90_ringbuf[gdl90buf_head % GDL90_RINGBUF_SIZE] = c ^ GDL90_ESCAPE_BYTE;
     } else {
       prev_c = c;
+      gdl90_ringbuf[gdl90buf_head % GDL90_RINGBUF_SIZE] = c;
     }
 
-    gdl90_ringbuf[gdl90buf_head % GDL90_RINGBUF_SIZE] = c;
     gdl90buf_head++;
 
     msg_size = 1 /* flag */ + 1 /* id */ + GDL90_MSG_LEN_HEARTBEAT + 2 /* FC */ + 1 /* flag */;
     gdl90buf_tail = gdl90buf_head - msg_size;
-    if (c == GDL90_FLAG_BYTE && 
+    if (c == GDL90_FLAG_BYTE &&
         gdl90_ringbuf[ gdl90buf_tail    % GDL90_RINGBUF_SIZE] == GDL90_FLAG_BYTE &&
         gdl90_ringbuf[(gdl90buf_tail+1) % GDL90_RINGBUF_SIZE] == MSG_ID_HEARTBEAT) {
 
       unsigned char *buf = (unsigned char *) &message;
-      for (uint8_t i=0; i < msg_size; i++) {
+      for (uint16_t i=0; i < msg_size; i++) {
           buf[i] = gdl90_ringbuf[(gdl90buf_tail + i) % GDL90_RINGBUF_SIZE];
       }
+
+      gdl90_escape_message_for_tx(&message, &escapedMsg);
+      GDL90_Out(escapedMsg.data, escapedMsg.length);
 
       if (decode_gdl90_heartbeat(&message, &heartbeat)) {
 
 //      print_gdl90_heartbeat(&heartbeat);
 
         GDL90_HeartBeat_TimeMarker = millis();
+
+        GDL90_HeartBeat_Count++;
       }
     }
 
     msg_size = 1 /* flag */ + 1 /* id */ + GDL90_MSG_LEN_OWNSHIP_GEOMETRIC + 2 /* FC */ + 1 /* flag */;
     gdl90buf_tail = gdl90buf_head - msg_size;
-    if (c == GDL90_FLAG_BYTE && 
+    if (c == GDL90_FLAG_BYTE &&
         gdl90_ringbuf[ gdl90buf_tail    % GDL90_RINGBUF_SIZE] == GDL90_FLAG_BYTE &&
         gdl90_ringbuf[(gdl90buf_tail+1) % GDL90_RINGBUF_SIZE] == MSG_ID_OWNSHIP_GEOMETRIC) {
 
       unsigned char *buf = (unsigned char *) &message;
-      for (uint8_t i=0; i < msg_size; i++) {
+      for (uint16_t i=0; i < msg_size; i++) {
           buf[i] = gdl90_ringbuf[(gdl90buf_tail + i) % GDL90_RINGBUF_SIZE];
       }
+
+      gdl90_escape_message_for_tx(&message, &escapedMsg);
+      GDL90_Out(escapedMsg.data, escapedMsg.length);
 
       decode_gdl90_ownship_geo_altitude(&message, &geo_altitude);
 //    print_gdl90_ownship_geo_altitude(&geo_altitude);
@@ -119,14 +130,17 @@ static void GDL90_Parse_Character(char c)
 
     msg_size = 1 /* flag */ + 1 /* id */ + GDL90_MSG_LEN_TRAFFIC_REPORT + 2 /* FC */ + 1 /* flag */;
     gdl90buf_tail = gdl90buf_head - msg_size;
-    if (c == GDL90_FLAG_BYTE && 
+    if (c == GDL90_FLAG_BYTE &&
         gdl90_ringbuf[ gdl90buf_tail    % GDL90_RINGBUF_SIZE] == GDL90_FLAG_BYTE &&
         gdl90_ringbuf[(gdl90buf_tail+1) % GDL90_RINGBUF_SIZE] == MSG_ID_TRAFFIC_REPORT) {
 
       unsigned char *buf = (unsigned char *) &message;
-      for (uint8_t i=0; i < msg_size; i++) {
+      for (uint16_t i=0; i < msg_size; i++) {
           buf[i] = gdl90_ringbuf[(gdl90buf_tail + i) % GDL90_RINGBUF_SIZE];
       }
+
+      gdl90_escape_message_for_tx(&message, &escapedMsg);
+      GDL90_Out(escapedMsg.data, escapedMsg.length);
 
       if (decode_gdl90_traffic_report(&message, &gdl_traffic)) {
 
@@ -173,14 +187,17 @@ static void GDL90_Parse_Character(char c)
 
     msg_size = 1 /* flag */ + 1 /* id */ + GDL90_MSG_LEN_OWNSHIP_REPORT + 2 /* FC */ + 1 /* flag */;
     gdl90buf_tail = gdl90buf_head - msg_size;
-    if (c == GDL90_FLAG_BYTE && 
+    if (c == GDL90_FLAG_BYTE &&
         gdl90_ringbuf[ gdl90buf_tail    % GDL90_RINGBUF_SIZE] == GDL90_FLAG_BYTE &&
         gdl90_ringbuf[(gdl90buf_tail+1) % GDL90_RINGBUF_SIZE] == MSG_ID_OWNSHIP_REPORT) {
 
       unsigned char *buf = (unsigned char *) &message;
-      for (uint8_t i=0; i < msg_size; i++) {
+      for (uint16_t i=0; i < msg_size; i++) {
           buf[i] = gdl90_ringbuf[(gdl90buf_tail + i) % GDL90_RINGBUF_SIZE];
       }
+
+      gdl90_escape_message_for_tx(&message, &escapedMsg);
+      GDL90_Out(escapedMsg.data, escapedMsg.length);
 
       if (decode_gdl90_traffic_report(&message, &ownship)) {
 
@@ -209,6 +226,38 @@ static void GDL90_Parse_Character(char c)
         GDL90_OwnShip_TimeMarker = millis();
       }
     }
+
+    msg_size = 1 /* flag */ + 1 /* id */ + GDL90_MSG_LEN_UPLINK_DATA + 2 /* FC */ + 1 /* flag */;
+    gdl90buf_tail = gdl90buf_head - msg_size;
+    if (c == GDL90_FLAG_BYTE &&
+        gdl90_ringbuf[ gdl90buf_tail    % GDL90_RINGBUF_SIZE] == GDL90_FLAG_BYTE &&
+        gdl90_ringbuf[(gdl90buf_tail+1) % GDL90_RINGBUF_SIZE] == MSG_ID_UPLINK_DATA) {
+
+      unsigned char *buf = (unsigned char *) &message;
+      for (uint16_t i=0; i < msg_size; i++) {
+          buf[i] = gdl90_ringbuf[(gdl90buf_tail + i) % GDL90_RINGBUF_SIZE];
+      }
+
+      gdl90_escape_message_for_tx(&message, &escapedMsg);
+      GDL90_Out(escapedMsg.data, escapedMsg.length);
+    }
+
+#if defined(DO_GDL90_FF_EXT)
+    msg_size = 1 /* flag */ + 1 /* id */ + GDL90_MSG_LEN_FOREFLIGHT + 2 /* FC */ + 1 /* flag */;
+    gdl90buf_tail = gdl90buf_head - msg_size;
+    if (c == GDL90_FLAG_BYTE &&
+        gdl90_ringbuf[ gdl90buf_tail    % GDL90_RINGBUF_SIZE] == GDL90_FLAG_BYTE &&
+        gdl90_ringbuf[(gdl90buf_tail+1) % GDL90_RINGBUF_SIZE] == MSG_ID_FOREFLIGHT) {
+
+      unsigned char *buf = (unsigned char *) &message;
+      for (uint16_t i=0; i < msg_size; i++) {
+          buf[i] = gdl90_ringbuf[(gdl90buf_tail + i) % GDL90_RINGBUF_SIZE];
+      }
+
+      gdl90_escape_message_for_tx(&message, &escapedMsg);
+      GDL90_Out(escapedMsg.data, escapedMsg.length);
+    }
+#endif /* DO_GDL90_FF_EXT */
 }
 
 void GDL90_setup()
@@ -252,10 +301,13 @@ void GDL90_setup()
       SoC->swSer_begin(SerialBaud);
       break;
     case CON_BLUETOOTH:
-      if (SoC->Bluetooth) {
-        SoC->Bluetooth->setup();
+#if 0
+      if (SoC->Bluetooth_ops) {
+        SoC->Bluetooth_ops->setup();
       }
+#endif
       break;
+    case CON_USB:
     case CON_NONE:
     case CON_WIFI_UDP:
     default:
@@ -281,12 +333,23 @@ void GDL90_loop()
     }
     break;
   case CON_SERIAL_AUX:
-    /* read data from microUSB port */
+    /* read data from Type-C USB port */
     while (Serial.available() > 0) {
       char c = Serial.read();
 //        Serial.print(c);
       GDL90_Parse_Character(c);
       GDL90_Data_TimeMarker = millis();
+    }
+    break;
+  case CON_USB:
+    /* read data from Type-C USB port in Host mode */
+    if (SoC->USB_ops) {
+      while (SoC->USB_ops->available() > 0) {
+        char c = SoC->USB_ops->read();
+//        Serial.print(c);
+        GDL90_Parse_Character(c);
+        GDL90_Data_TimeMarker = millis();
+      }
     }
     break;
   case CON_WIFI_UDP:
@@ -300,9 +363,9 @@ void GDL90_loop()
     }
     break;
   case CON_BLUETOOTH:
-    if (SoC->Bluetooth) {
-      while (SoC->Bluetooth->available() > 0) {
-        char c = SoC->Bluetooth->read();
+    if (SoC->Bluetooth_ops) {
+      while (SoC->Bluetooth_ops->available() > 0) {
+        char c = SoC->Bluetooth_ops->read();
 //        Serial.print(c);
         GDL90_Parse_Character(c);
         GDL90_Data_TimeMarker = millis();
@@ -331,4 +394,33 @@ bool GDL90_hasOwnShip()
 {
   return (GDL90_OwnShip_TimeMarker > GDL90_EXP_TIME &&
          (millis() - GDL90_OwnShip_TimeMarker) < GDL90_EXP_TIME);
+}
+
+void GDL90_Out(byte *buf, size_t size)
+{
+  if (size > 0) {
+    switch(settings->m.data_dest)
+    {
+    case GDL90_UART:
+    case GDL90_USB:
+      Serial.write(buf, size);
+      break;
+    case GDL90_UDP:
+      {
+        SoC->WiFi_transmit_UDP(GDL90_DST_PORT, buf, size);
+      }
+      break;
+    case GDL90_BLUETOOTH:
+      {
+        if (SoC->Bluetooth_ops) {
+          SoC->Bluetooth_ops->write(buf, size);
+        }
+      }
+      break;
+    case GDL90_TCP:
+    case GDL90_OFF:
+    default:
+      break;
+    }
+  }
 }

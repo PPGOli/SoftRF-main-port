@@ -1,6 +1,6 @@
 /*
  * RFHelper.h
- * Copyright (C) 2016-2021 Linar Yusupov
+ * Copyright (C) 2016-2026 Linar Yusupov
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -19,54 +19,91 @@
 #ifndef RFHELPER_H
 #define RFHELPER_H
 
+#include <nRF905.h>
 #include <TimeLib.h>
 
 #include "../system/SoC.h"
 
+#if defined(USE_BASICMAC)
+#include <basicmac.h>
+#else
+#include <lmic.h>
+#endif
+#include <hal/hal.h>
 #include <lib_crc.h>
 #include <protocol.h>
 #include <freqplan.h>
+#if defined(USE_RADIOLIB)
+#include <RadioLib.h>
+#endif
+#if defined(USE_RADIOHEAD)
+#include <RadioHead.h>
+#endif
 
 #include "GNSS.h"
 #include "../protocol/radio/Legacy.h"
 #include "../protocol/radio/OGNTP.h"
-#include "../protocol/radio/ADSL.h"
-#include "../protocol/radio/PAW.h"
+#include "../protocol/radio/P3I.h"
 #include "../protocol/radio/FANET.h"
-#include "../protocol/radio/ES1090.h"
 #include "../protocol/radio/UAT978.h"
+#include "../protocol/radio/ES1090.h"
+#include "../protocol/radio/ADSL.h"
+#include "../protocol/radio/APRS.h"
+
+#if defined(ARDUINO_ARCH_NRF52) && defined(USE_BASICMAC) && \
+    defined(ENABLE_ADSL) && !defined(EXCLUDE_SX12XX)
+#define SOFTRF_ENABLE_PAW
+#include "../protocol/radio/PAW.h"
+#include "MultiRF.h"
+#endif
 
 #define maxof2(a,b)       (a > b ? a : b)
 #define maxof3(a,b,c)     maxof2(maxof2(a,b),c)
-#define maxof4(a,b,c,d)   maxof2(maxof2(a,b),maxof2(c,d))
 #define maxof5(a,b,c,d,e) maxof2(maxof2(a,b),maxof3(c,d,e))
+#define maxof6(a,b,c,d,e,f) maxof2(maxof5(a,b,c,d,e),f)
+
+#if (defined(ARDUINO_ARCH_NRF52) || defined(ARDUINO_ARCH_ESP32)) && \
+    defined(USE_RADIOLIB) && !defined(EXCLUDE_FANET)
+#define SOFTRF_ENABLE_FNF
+#define FNF_MAX_PACKET_SIZE 128
+#endif
 
 /* Max. paket's payload size for all supported RF protocols */
 //#define MAX_PKT_SIZE  32 /* 48 = UAT LONG_FRAME_DATA_BYTES */
-
-#if 0
-#if !defined(EXCLUDE_UAT978)
-#define MAX_PKT_SIZE  maxof5(LEGACY_PAYLOAD_SIZE+LEGACY_CRC_SIZE+3, OGNTP_PAYLOAD_SIZE+OGNTP_CRC_SIZE, \
-                             P3I_PAYLOAD_SIZE+P3I_PAYLOAD_OFFSET+P3I_CRC_SIZE, \
-                             FANET_PAYLOAD_SIZE, UAT978_PAYLOAD_SIZE)
+#if defined(SOFTRF_ENABLE_FNF)
+#define MAX_PKT_SIZE  maxof6(LEGACY_PAYLOAD_SIZE, OGNTP_PAYLOAD_SIZE, \
+                             P3I_PAYLOAD_SIZE, FANET_PAYLOAD_SIZE, \
+                             UAT978_PAYLOAD_SIZE_DL, FNF_MAX_PACKET_SIZE)
 #else
-#define MAX_PKT_SIZE  maxof4(LEGACY_PAYLOAD_SIZE+LEGACY_CRC_SIZE+3, OGNTP_PAYLOAD_SIZE+OGNTP_CRC_SIZE, \
-                             P3I_PAYLOAD_SIZE+P3I_PAYLOAD_OFFSET+P3I_CRC_SIZE, FANET_PAYLOAD_SIZE)
+#define MAX_PKT_SIZE  maxof5(LEGACY_PAYLOAD_SIZE, OGNTP_PAYLOAD_SIZE, \
+                             P3I_PAYLOAD_SIZE, FANET_PAYLOAD_SIZE, \
+                             UAT978_PAYLOAD_SIZE_DL)
 #endif
+#if defined(ENABLE_PROL) || defined(USE_SA8X8)
+#undef  MAX_PKT_SIZE
+#if defined(SOFTRF_ENABLE_FNF)
+#define MAX_PKT_SIZE  maxof2(maxof6(LEGACY_PAYLOAD_SIZE, OGNTP_PAYLOAD_SIZE, \
+                             P3I_PAYLOAD_SIZE, FANET_PAYLOAD_SIZE, \
+                             UAT978_PAYLOAD_SIZE_DL, FNF_MAX_PACKET_SIZE), \
+                             APRS_PAYLOAD_SIZE)
 #else
-//#if !defined(EXCLUDE_UAT978)
-//#define MAX_PKT_SIZE 48
-//#else
-//#define MAX_PKT_SIZE 32
-//#define MAX_PKT_SIZE 36      // allow FANET name packets, 4 (header) + up to 32 (name)
-#define MAX_PKT_SIZE 64        // allow FANET SOS message up to 60
-//#endif
+#define MAX_PKT_SIZE  maxof2(maxof5(LEGACY_PAYLOAD_SIZE, OGNTP_PAYLOAD_SIZE, \
+                             P3I_PAYLOAD_SIZE, FANET_PAYLOAD_SIZE, \
+                             UAT978_PAYLOAD_SIZE_DL), APRS_PAYLOAD_SIZE)
 #endif
-
-//#define RADIOLIB_MAX_DATA_LENGTH    128
-#define RADIOLIB_MAX_DATA_LENGTH    (2 * MAX_PKT_SIZE)
-extern uint8_t RL_txPacket[RADIOLIB_MAX_DATA_LENGTH];
-extern uint8_t RL_rxPacket[RADIOLIB_MAX_DATA_LENGTH];
+#endif /* ENABLE_PROL */
+#if !defined(EXCLUDE_UAT978) && defined(ENABLE_UAT_UPLINK)
+#undef  MAX_PKT_SIZE
+#if defined(SOFTRF_ENABLE_FNF)
+#define MAX_PKT_SIZE  maxof6(LEGACY_PAYLOAD_SIZE, OGNTP_PAYLOAD_SIZE, \
+                             P3I_PAYLOAD_SIZE, FANET_PAYLOAD_SIZE, \
+                             UAT978_PAYLOAD_SIZE_UL, FNF_MAX_PACKET_SIZE)
+#else
+#define MAX_PKT_SIZE  maxof5(LEGACY_PAYLOAD_SIZE, OGNTP_PAYLOAD_SIZE, \
+                             P3I_PAYLOAD_SIZE, FANET_PAYLOAD_SIZE, \
+                             UAT978_PAYLOAD_SIZE_UL)
+#endif
+#endif /* ENABLE_UAT_UPLINK */
 
 #define RXADDR {0x31, 0xfa , 0xb6} // Address of this device (4 bytes)
 #define TXADDR {0x31, 0xfa , 0xb6} // Address of device to send to (4 bytes)
@@ -80,57 +117,35 @@ enum
   RF_IC_CC13XX,
   RF_DRV_OGN,
   RF_IC_SX1262,
+  RF_IC_MAX2837,
+  RF_IC_R820T,
+  RF_IC_MSI001,
+  RF_IC_SA8X8,
   RF_IC_LR1110,
-  RF_IC_LR2021
+  RF_IC_LR1121,
+  RF_IC_CC1101,
+  RF_IC_SX1231,
+  RF_IC_SX1280,
+  RF_IC_SI4432,
+  RF_IC_SI4463,
+  RF_IC_LR2021,
 };
 
 enum
 {
-  RF_TX_POWER_OFF,
+  RF_TX_POWER_FULL,
   RF_TX_POWER_LOW,
-  RF_TX_POWER_FULL
+  RF_TX_POWER_OFF,
 };
-
-#define RF_CHANNEL_NONE 0xFF
-
-static const int NUM_DIO = 3;
-
-// this struct is filled in in SoC setup
-
-#define u1_t uint8_t
-#define u2_t uint16_t
-
-struct lmic_pinmap {
-    u1_t nss;
-
-    // Written HIGH in TX mode, LOW otherwise.
-    // Typically used with a single RXTX switch pin.
-    u1_t txe;
-    // Written HIGH in RX mode, LOW otherwise.
-    // Typicaly used with separate RX/TX pins, to allow switching off
-    // the antenna switch completely.
-    u1_t rxe;
-
-    u1_t rst;
-    u1_t dio[NUM_DIO];
-    u1_t busy;
-    u1_t tcxo;
-};
-
-// Use this for any unused pins.
-const u1_t LMIC_UNUSED_PIN = 0xff;
-
-extern lmic_pinmap lmic_pins;
 
 typedef struct rfchip_ops_struct {
   byte type;
   const char name[8];
-  //bool (*probe)();         // called directly instead, during RF_setup
-  //void (*setup)(const rf_proto_desc_t*, bool);
-    // - can keep out of here if only called from receive() and transmit()
-  void (*setfreq)(uint32_t);
-  uint8_t (*receive)(uint8_t *packet);
-  int16_t (*transmit)(uint8_t *packet, size_t length);
+  bool (*probe)();
+  void (*setup)();
+  void (*channel)(int8_t);
+  bool (*receive)();
+  bool (*transmit)();
   void (*shutdown)();
 } rfchip_ops_t;
 
@@ -141,10 +156,10 @@ typedef struct Slot_descr_struct {
 } Slot_descr_t;
 
 typedef struct Slots_descr_struct {
-  uint16_t      interval_min;
-  uint16_t      interval_max;
-  uint16_t      interval_mid;
-  uint16_t      adj;
+  uint32_t      interval_min;
+  uint32_t      interval_max;
+  uint32_t      interval_mid;
+  uint32_t      adj;
   uint16_t      air_time;
   Slot_descr_t  s0;
   Slot_descr_t  s1;
@@ -154,68 +169,81 @@ typedef struct Slots_descr_struct {
 String Bin2Hex(byte *, size_t);
 uint8_t parity(uint32_t);
 
-// called directly during RF_setup
-//bool lr1276_probe();
-//bool lr1262_probe();
-//bool lr1110_probe();
-//bool lr1121_probe();
-bool rf_chips_probe();
-
 byte    RF_setup(void);
 void    RF_SetChannel(void);
 void    RF_loop(void);
-bool    RF_Transmit_Happened();
-bool    RF_Transmit_Ready(bool wait);
-void    RF_Transmit_Postpone(bool paw);
-size_t  RF_Encode(container_t *cip, bool wait);
-bool    RF_Transmit(size_t size, bool wait);
+size_t  RF_Encode(ufo_t *);
+bool    RF_Transmit(size_t, bool);
 bool    RF_Receive(void);
 void    RF_Shutdown(void);
 uint8_t RF_Payload_Size(uint8_t);
-bool    in_family(uint8_t protocol);
-const char *protocol_lbl(uint8_t main, uint8_t alt);
+bool    RF_protocol_enabled(uint8_t);
+uint8_t RF_tx_protocol(void);
 
-extern FreqPlan RF_FreqPlan;
 extern byte TxBuffer[MAX_PKT_SIZE], RxBuffer[MAX_PKT_SIZE];
-extern uint32_t TxTimeMarker;
-extern uint32_t TxEndMarker;
-//extern time_t RF_time;
-extern uint32_t RF_time;
-extern uint8_t RF_current_slot;
-extern uint8_t current_TX_protocol;
-extern uint8_t dual_protocol;
-extern const rf_proto_desc_t  *curr_rx_protocol_ptr;
-extern const rf_proto_desc_t  *curr_tx_protocol_ptr;
-
-//extern float Vtcxo;
+extern unsigned long TxTimeMarker;
+extern uint32_t tx_packets_counter, rx_packets_counter;
+extern size_t RF_last_rx_len;
+extern bool RF_last_tx_succeeded;
+extern uint8_t RF_last_rx_protocol;
 
 extern const rfchip_ops_t *rf_chip;
-extern bool use_hardware_manchester;
-extern int8_t tx_power;
-extern bool receive_active;
-extern volatile bool receive_complete;
 extern bool RF_SX12XX_RST_is_connected;
-extern size_t (*protocol_encode)(void *, container_t *);
-extern bool (*protocol_decode)(void *, container_t *, ufo_t *);
+extern size_t (*protocol_encode)(void *, ufo_t *);
+extern bool (*protocol_decode)(void *, ufo_t *, ufo_t *);
 
+extern FreqPlan RF_FreqPlan;
+
+extern int16_t RF_last_rssi;
 extern const char *Protocol_ID[];
-extern const char *dual_protocol_lbl[];
-extern uint32_t RF_last_crc;
-extern int8_t RF_last_rssi;
-//extern int8_t which_rx_try;
-extern uint8_t RF_last_protocol;
-extern uint8_t RF_last_rx_len;      // for variable-length FANET packets
 
-extern uint32_t rx_packets_counter;
-extern uint32_t tx_packets_counter;
-extern uint32_t adsb_packets_counter;
-extern uint32_t fanet_packets_counter;
-extern uint32_t receive_cb_count;
-
-/* #define TIMETEST */
-#ifdef TIMETEST
-void increment_fake_time(void);
-void reset_fake_time(void);
+#if !defined(EXCLUDE_NRF905)
+extern const rfchip_ops_t nrf905_ops;
 #endif
+
+#if !defined(EXCLUDE_SX12XX)
+extern const rfchip_ops_t sx1276_ops;
+#if defined(USE_BASICMAC)
+extern const rfchip_ops_t sx1262_ops;
+#if defined(SOFTRF_ENABLE_PAW)
+void SX1262_select_protocol(const rf_proto_desc_t *, int8_t);
+bool SX1262_transmit_fits(unsigned long, size_t);
+#endif
+#endif /* USE_BASICMAC */
+#endif /*EXCLUDE_SX12XX */
+
+#if !defined(EXCLUDE_UATM)
+extern const rfchip_ops_t uatm_ops;
+#endif /* EXCLUDE_UATM */
+
+#if !defined(EXCLUDE_CC13XX)
+extern const rfchip_ops_t cc13xx_ops;
+#endif /* EXCLUDE_CC13XX */
+
+#if defined(USE_OGN_RF_DRIVER)
+extern const rfchip_ops_t ognrf_ops;
+#endif /* USE_OGN_RF_DRIVER */
+
+#if defined(USE_TIME_SLOTS)
+extern Slots_descr_t RF_Time_Slots;
+#endif /* USE_TIME_SLOTS */
+
+#if defined(USE_SA8X8)
+extern const rfchip_ops_t sa8x8_ops;
+#endif /* USE_SA8X8 */
+
+#if defined(USE_RADIOLIB)
+extern const rfchip_ops_t lr1110_ops;
+extern const rfchip_ops_t lr1121_ops;
+extern const rfchip_ops_t cc1101_ops;
+extern const rfchip_ops_t sx1280_ops;
+extern const rfchip_ops_t sx1231_ops;
+extern const rfchip_ops_t si4432_ops;
+extern const rfchip_ops_t lr2021_ops;
+#endif /* USE_RADIOLIB */
+
+#if defined(USE_RADIOHEAD)
+extern const rfchip_ops_t si4463_ops;
+#endif /* USE_RADIOHEAD */
 
 #endif /* RFHELPER_H */

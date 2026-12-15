@@ -1,6 +1,6 @@
 /*
  * MAVLinkHelper.cpp
- * Copyright (C) 2016-2022 Linar Yusupov
+ * Copyright (C) 2016-2026 Linar Yusupov
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -16,19 +16,15 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
-#include "../../system/SoC.h"
- 
-#if !defined(EXCLUDE_MAVLINK)
-
 #include <TimeLib.h>
 #include <TinyGPS++.h>
 
-#include "../../system/Time.h"
+#include "../../system/SoC.h"
 #include "MAVLink.h"
 #include "GDL90.h"
 #include "../../driver/WiFi.h"
 #include "../../TrafficHelper.h"
-#include "../../driver/Settings.h"
+#include "../../driver/EEPROM.h"
 #include "../../driver/RF.h"
 
 static unsigned long MAVLinkTimeSyncMarker = 0;
@@ -42,6 +38,7 @@ void MAVLink_setup()
 void PickMAVLinkFix()
 {
   read_mavlink();
+  send_mavlink_heartbeat();
 }
 
 void MAVLinkTimeSync()
@@ -60,10 +57,10 @@ void MAVLinkTimeSync()
 
 void MAVLinkShareTraffic()
 {
-    time_t this_moment = OurTime;
+    time_t this_moment = now();
 
     for (int i=0; i < MAX_TRACKING_OBJECTS; i++) {
-      if (Container[i].addr && (this_moment - Container[i].timestamp) <= settings->expire) {
+      if (Container[i].addr && (this_moment - Container[i].timestamp) <= EXPORT_EXPIRATION_TIME) {
 
         char hexbuf[8];
         char callsign[8+1];
@@ -106,5 +103,3 @@ void MAVLinkSetWiFiPower()
     MAVLinkAPisArmed = false;
   }
 }
-
-#endif /* EXCLUDE_MAVLINK */

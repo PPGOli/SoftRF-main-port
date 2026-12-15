@@ -3,7 +3,7 @@
  * Copyright (C) 2014-2015 Stanislaw Pusep
  *
  * Protocol_Legacy, encoder for legacy radio protocol
- * Copyright (C) 2016-2021 Linar Yusupov
+ * Copyright (C) 2016-2026 Linar Yusupov
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -25,25 +25,17 @@
 #include <protocol.h>
 
 #include "../../../SoftRF.h"
-#include "../../TrafficHelper.h"
-#include "../../Wind.h"
-#include "../../system/Time.h"
 #include "../../driver/RF.h"
-#include "../../driver/Settings.h"
-#include "../../driver/Filesys.h"
-//#include "FANET.h"
-#include "../data/IGC.h"
-#include "../data/NMEA.h"
+#include "../../driver/EEPROM.h"
 
 const rf_proto_desc_t legacy_proto_desc = {
-  "Legacy",
+  .name            = {'L','e','g','a','c','y', 0},
   .type            = RF_PROTOCOL_LEGACY,
   .modulation_type = RF_MODULATION_TYPE_2FSK,
   .preamble_type   = LEGACY_PREAMBLE_TYPE,
   .preamble_size   = LEGACY_PREAMBLE_SIZE,
   .syncword        = LEGACY_SYNCWORD,
   .syncword_size   = LEGACY_SYNCWORD_SIZE,
-  .syncword_skip   = LEGACY_SYNCWORD_SKIP,     // ignore this many bytes when receiving
   .net_id          = 0x0000, /* not in use */
   .payload_type    = RF_PAYLOAD_INVERTED,
   .payload_size    = LEGACY_PAYLOAD_SIZE,
@@ -69,72 +61,28 @@ const rf_proto_desc_t legacy_proto_desc = {
   .slot1           = {800, 1200}
 };
 
-const rf_proto_desc_t latest_proto_desc = {
-  "FLRM.V7",
-  .type            = RF_PROTOCOL_LATEST,   // otherwise same as legacy_proto_desc
-  .modulation_type = RF_MODULATION_TYPE_2FSK,
-  .preamble_type   = LEGACY_PREAMBLE_TYPE,
-  .preamble_size   = LEGACY_PREAMBLE_SIZE,
-  .syncword        = LEGACY_SYNCWORD,
-  .syncword_size   = LEGACY_SYNCWORD_SIZE,
-  .syncword_skip   = LEGACY_SYNCWORD_SKIP,     // ignore this many bytes when receiving
-  .net_id          = 0x0000, /* not in use */
-  .payload_type    = RF_PAYLOAD_INVERTED,
-  .payload_size    = LEGACY_PAYLOAD_SIZE,
-  .payload_offset  = 0,
-  .crc_type        = LEGACY_CRC_TYPE,
-  .crc_size        = LEGACY_CRC_SIZE,
-
-  .bitrate         = RF_BITRATE_100KBPS,
-  .deviation       = RF_FREQUENCY_DEVIATION_50KHZ,
-  .whitening       = RF_WHITENING_MANCHESTER,
-  .bandwidth       = RF_RX_BANDWIDTH_SS_125KHZ,
-
-  .air_time        = LEGACY_AIR_TIME,
-
-#if defined(USE_TIME_SLOTS)
-  .tm_type         = RF_TIMING_2SLOTS_PPS_SYNC,
-#else
-  .tm_type         = RF_TIMING_INTERVAL,
-#endif
-  .tx_interval_min = LEGACY_TX_INTERVAL_MIN,
-  .tx_interval_max = LEGACY_TX_INTERVAL_MAX,
-  .slot0           = {400,  800},
-  .slot1           = {800, 1200}
-};
-
-const rf_proto_desc_t flr_adsl_proto_desc = {
-  "FLR_ADSL",
-  .type            = RF_PROTOCOL_LATEST,         // no special code here for flr_adsl
-  .modulation_type = RF_MODULATION_TYPE_2FSK,
-  .preamble_type   = LEGACY_PREAMBLE_TYPE,
-  .preamble_size   = LEGACY_PREAMBLE_SIZE,
-  .syncword        = FLR_ADSL_SYNCWORD,          // but different sync word
-  .syncword_size   = FLR_ADSL_SYNCWORD_SIZE,
-  .syncword_skip   = FLR_ADSL_SYNCWORD_SKIP,
-  .net_id          = 0x0000, /* not in use */
-  .payload_type    = RF_PAYLOAD_INVERTED,
-  .payload_size    = FLR_ADSL_PAYLOAD_SIZE,
-  .payload_offset  = 0,
-  .crc_type        = LEGACY_CRC_TYPE,
-  .crc_size        = LEGACY_CRC_SIZE,
-
-  .bitrate         = RF_BITRATE_100KBPS,
-  .deviation       = RF_FREQUENCY_DEVIATION_50KHZ,
-  .whitening       = RF_WHITENING_MANCHESTER,
-  .bandwidth       = RF_RX_BANDWIDTH_SS_125KHZ,
-
-  .air_time        = LEGACY_AIR_TIME,
-
-#if defined(USE_TIME_SLOTS)
-  .tm_type         = RF_TIMING_2SLOTS_PPS_SYNC,
-#else
-  .tm_type         = RF_TIMING_INTERVAL,
-#endif
-  .tx_interval_min = LEGACY_TX_INTERVAL_MIN,
-  .tx_interval_max = LEGACY_TX_INTERVAL_MAX,
-  .slot0           = {400,  800},
-  .slot1           = {800, 1200}
+/*
+ * FTD-014. Speed threshold in m/sec.
+ * The aircraft is treated as on ground if its horizontal
+ * velocity is below this value.
+ */
+static const uint8_t legacy_GS_threshold[] PROGMEM = {
+        0,  /* OTHER      */
+        2,  /* GLIDER     */
+        10, /* TOWPLANE   */
+        2,  /* HELICOPTER */
+        5,  /* PARACHUTE  */
+        10, /* DROPPLANE  */
+        2,  /* HANGGLIDER */
+        2,  /* PARAGLIDER */
+        10, /* POWERED    */
+        10, /* JET        */
+        0,  /* UFO        */
+        0,  /* BALLOON    */
+        0,  /* ZEPPELIN   */
+        2,  /* UAV        */
+        0,  /* RESERVED   */
+        0   /* STATIC     */
 };
 
 /* http://en.wikipedia.org/wiki/XXTEA */
@@ -181,92 +129,6 @@ void btea(uint32_t *v, int8_t n, const uint32_t key[4]) {
     }
 }
 
-// encrypt and decrypt "text messages" (PFLAM)
-static const uint32_t textkeys[4] = { 0x6216B122, 0xEDAC4738, 0x1780FCD7, 0x39173CF5 };
-void encrypt_text_msg(uint32_t *wp)
-{
-    uint8_t *data = (uint8_t *) wp;
-    uint8_t c = data[16];
-    for (int i=0; i<16; i++) {
-        uint8_t d = data[i];
-        if (d == 0)
-            break;
-        c ^= d;
-    }
-    data[16] = c;
-    btea(wp, 4, textkeys);
-}
-void decrypt_text_msg(uint32_t *wp)
-{
-    btea(wp, -4, textkeys);
-    uint8_t *data = (uint8_t *) wp;
-    if (data[15] == 0) {
-        data[16] = 0;
-        return;
-    }
-    uint8_t c = data[16];
-    for (int i=0; i<16; i++) {
-        //if (data[i] == 0)
-        //    break;
-        c ^= data[i];
-    }
-    data[16] = c;
-    data[17] = '\0';   // ensure termination
-}
-
-// store text message from other aircraft, to be relayed
-static bool have_message_to_relay = false;
-static latest_packet_t message_to_relay;
-
-// first stage of decrypting position messages
-void btea2(uint32_t *data, bool encode)
-{
-    // for new protocol, this btea() stage uses fixed keys
-    static const uint32_t keys[4] = { 0xa5f9b21c, 0xab3f9d12, 0xc6f34e34, 0xd72fa378 };
-    btea(data+2, (encode? 4 : -4), keys);
-}
-
-// second stage of decrypting position messages
-void scramble(uint32_t *data, uint32_t timestamp)
-{
-
-    uint32_t wkeys[4];
-    wkeys[0] = data[0];
-    wkeys[1] = data[1];
-    wkeys[2] = (timestamp >> 4);
-    wkeys[3] = 0x956f6c77;         // the scramble KEY
-
-    int z, y, x, sum, p, q;
-    //int n = 16;                        // do by bytes instead of longwords
-    byte *bkeys = (byte *) wkeys;
-
-    z = bkeys[15];
-    sum = 0;
-    q = 2;                         // only 2 iterations
-    do {
-      sum += DELTA;
-      y = bkeys[0];
-      for (p=0; p<15; p++) {
-        x = y;
-        y = bkeys[p+1];
-        x += ((((z >> 5) ^ (y << 2)) + ((y >> 3) ^ (z << 4))) ^ (sum ^ y));
-        bkeys[p] = (byte)x;
-        z = x & 0xff;
-      }
-      x = y;
-      y = bkeys[0];
-      x += ((((z >> 5) ^ (y << 2)) + ((y >> 3) ^ (z << 4))) ^ (sum ^ y));
-      bkeys[15] = (byte)x;
-      z = x & 0xff;
-    } while (--q > 0);
-
-    // now XOR results with last 4 words of the packet
-    data[2] ^= wkeys[0];
-    data[3] ^= wkeys[1];
-    data[4] ^= wkeys[2];
-    data[5] ^= wkeys[3];
-}
-
 /* http://pastebin.com/YK2f8bfm */
 long obscure(uint32_t key, uint32_t seed) {
     uint32_t m1 = seed * (key ^ (key >> 16));
@@ -274,9 +136,9 @@ long obscure(uint32_t key, uint32_t seed) {
     return m2 ^ (m2 >> 16);
 }
 
-static const uint32_t table[8] = LEGACY_KEY1;
+static const uint32_t table[12] = LEGACY_KEY1;
 
-void make_key(uint32_t key[4], uint32_t timestamp, uint32_t address) {
+void make_v6_key(uint32_t key[4], uint32_t timestamp, uint32_t address) {
     int8_t i, ndx;
     for (i = 0; i < 4; i++) {
         ndx = ((timestamp >> 23) & 1) ? i+4 : i ;
@@ -284,67 +146,248 @@ void make_key(uint32_t key[4], uint32_t timestamp, uint32_t address) {
     }
 }
 
-// lookup the divisor for latitude for new protocol
-int londiv(int ilat)
-{
-    static uint8_t table1[] = {
-        53,53,54,54,55,55,
-        56,56,57,57,58,58,59,59,60,60,
-        61,61,62,62,63,63,64,64,65,65,
-        67,68,70,71,73,74,76,77,79,80,
-        82,83,85,86,88,89,91,94,98,101,
-        105,108,112,115,119,122,126,129,137,144,
-        152,159,167,174,190,205,221,236,252
-    };
-    static uint16_t table2[] = {
-        267,299,330,362,425,489,552,616,679,743,806
-    };
-    if (ilat < 14)
-        return 52;
-    if (ilat < 79)
-        return table1[ilat-14];
-    if (ilat > 89)
-        return 806;
-    return table2[ilat-79];
+void make_v7_key(uint32_t key[4]) {
+  uint8_t *bkeys;
+  int p, q, x, y, z, sum;
+
+  bkeys = (uint8_t *) &key[0];
+  x = bkeys[15];
+  sum = 0;
+  q = 2;
+
+  do {
+    sum += DELTA;
+    for (p=0; p<16; p++) {
+      z = x & 0xFF;
+      y = bkeys[(p+1) % 16];
+      x = bkeys[p];
+      x += ((((z >> 5) ^ (y << 2)) + ((y >> 3) ^ (z << 4))) ^ (sum ^ y));
+      bkeys[p] = (uint8_t)x;
+    }
+  } while (--q > 0);
 }
 
-// pack integer value into a pseudo-floating format
-unsigned int enscale( int value, unsigned int mbits, unsigned int ebits, unsigned int sbits)
-{
-    unsigned int offset = (1 << mbits);
-    unsigned int signbit = (offset << ebits);
-    unsigned int negative = 0;
-    if (value < 0) {
-        if (sbits == 0)      // underflow
-            return 0;        // clamp to minimum
-        value = -value;
-        negative = signbit;
+#if !defined(EXCLUDE_AIR6)
+
+static bool legacy_v6_decode(void *legacy_pkt, ufo_t *this_aircraft, ufo_t *fop) {
+
+    legacy_v6_packet_t *pkt = (legacy_v6_packet_t *) legacy_pkt;
+
+    if (pkt->type != 0) { /* not Air V6 position */
+        return false;
     }
-    if (value < offset)
-        return (negative | (unsigned int)value);  // just for efficiency
-    unsigned int exp = 0;
-    unsigned int mantissa = offset + (unsigned int)value;
-    unsigned int mlimit = offset + offset - 1;
-    unsigned int elimit = signbit - 1;
-    while (mantissa > mlimit) {
-        mantissa >>= 1;
-        exp += offset;
-        if (exp > elimit)                 // overflow
-            return (negative | elimit);   // clamp to maximum
+
+    float ref_lat = this_aircraft->latitude;
+    float ref_lon = this_aircraft->longitude;
+    float geo_separ = this_aircraft->geoid_separation;
+    uint32_t timestamp = (uint32_t) this_aircraft->timestamp;
+
+    uint32_t key[4];
+    int ndx;
+    uint8_t pkt_parity=0;
+
+    make_v6_key(key, timestamp, (pkt->addr << 8) & 0xffffff);
+    btea((uint32_t *) pkt + 1, -5, key);
+
+    for (ndx = 0; ndx < sizeof (legacy_v6_packet_t); ndx++) {
+      pkt_parity += parity(*(((unsigned char *) pkt) + ndx));
     }
-    mantissa -= offset;
-    return (negative | exp | mantissa);    
+    if (pkt_parity % 2) {
+        if (settings->nmea_p) {
+          StdOut.print(F("$PSRFE,bad parity of decoded packet: "));
+          StdOut.println(pkt_parity % 2, HEX);
+        }
+        return false;
+    }
+
+    int32_t round_lat = (int32_t) (ref_lat * 1e7) >> 7;
+    int32_t lat = (pkt->lat - round_lat) % (uint32_t) 0x080000;
+    if (lat >= 0x040000) lat -= 0x080000;
+    lat = ((lat + round_lat) << 7) /* + 0x40 */;
+
+    int32_t round_lon = (int32_t) (ref_lon * 1e7) >> 7;
+    int32_t lon = (pkt->lon - round_lon) % (uint32_t) 0x100000;
+    if (lon >= 0x080000) lon -= 0x100000;
+    lon = ((lon + round_lon) << 7) /* + 0x40 */;
+
+    int32_t ns = (pkt->ns[0] + pkt->ns[1] + pkt->ns[2] + pkt->ns[3]) / 4;
+    int32_t ew = (pkt->ew[0] + pkt->ew[1] + pkt->ew[2] + pkt->ew[3]) / 4;
+    float speed4 = sqrtf(ew * ew + ns * ns) * (1 << pkt->smult);
+
+    float direction = 0;
+    if (speed4 > 0) {
+      direction = atan2f(ns,ew) * 180.0 / PI;  /* -180 ... 180 */
+      /* convert from math angle into course relative to north */
+      direction = (direction <= 90.0 ? 90.0 - direction :
+                                      450.0 - direction);
+    }
+
+    uint16_t vs_u16 = pkt->vs;
+    int16_t vs_i16 = (int16_t) (vs_u16 | (vs_u16 & (1<<9) ? 0xFC00U : 0));
+    int16_t vs10 = vs_i16 << pkt->smult;
+
+    int16_t alt = pkt->alt ; /* relative to WGS84 ellipsoid */
+
+    fop->protocol = RF_PROTOCOL_LEGACY;
+
+    fop->addr = pkt->addr;
+    fop->addr_type = pkt->addr_type;
+    fop->timestamp = timestamp;
+    fop->latitude = (float)lat / 1e7;
+    fop->longitude = (float)lon / 1e7;
+    fop->altitude = (float) alt - geo_separ;
+    fop->speed = speed4 / (4 * _GPS_MPS_PER_KNOT);
+    fop->course = direction;
+    fop->vs = ((float) vs10) * (_GPS_FEET_PER_METER * 6.0);
+    fop->aircraft_type = pkt->aircraft_type;
+    fop->stealth = pkt->stealth;
+    fop->no_track = pkt->no_track;
+    fop->ns[0] = pkt->ns[0]; fop->ns[1] = pkt->ns[1];
+    fop->ns[2] = pkt->ns[2]; fop->ns[3] = pkt->ns[3];
+    fop->ew[0] = pkt->ew[0]; fop->ew[1] = pkt->ew[1];
+    fop->ew[2] = pkt->ew[2]; fop->ew[3] = pkt->ew[3];
+
+    return true;
 }
 
-// unpack integer value from a pseudo-floating format
-int descale( unsigned int value, unsigned int mbits, unsigned int ebits, unsigned int sbits)
+static size_t legacy_v6_encode(void *legacy_pkt, ufo_t *this_aircraft) {
+
+    legacy_v6_packet_t *pkt = (legacy_v6_packet_t *) legacy_pkt;
+
+    int ndx;
+    uint8_t pkt_parity=0;
+    uint32_t key[4];
+
+    uint32_t id = this_aircraft->addr;
+    uint8_t acft_type = this_aircraft->aircraft_type > AIRCRAFT_TYPE_STATIC ?
+            AIRCRAFT_TYPE_UNKNOWN : this_aircraft->aircraft_type;
+
+    int32_t lat = (int32_t) (this_aircraft->latitude  * 1e7);
+    int32_t lon = (int32_t) (this_aircraft->longitude * 1e7);
+    int16_t alt = (int16_t) (this_aircraft->altitude  + this_aircraft->geoid_separation);
+    uint32_t timestamp = (uint32_t) this_aircraft->timestamp;
+
+    float course = this_aircraft->course;
+    float speedf = this_aircraft->speed * _GPS_MPS_PER_KNOT; /* m/s */
+    float vsf = this_aircraft->vs / (_GPS_FEET_PER_METER * 60.0); /* m/s */
+
+    uint16_t speed4 = (uint16_t) roundf(speedf * 4.0f);
+    if (speed4 > 0x3FF) {
+      speed4 = 0x3FF;
+    }
+
+    if        (speed4 & 0x200) {
+      pkt->smult = 3;
+    } else if (speed4 & 0x100) {
+      pkt->smult = 2;
+    } else if (speed4 & 0x080) {
+      pkt->smult = 1;
+    } else {
+      pkt->smult = 0;
+    }
+
+    uint8_t speed = speed4 >> pkt->smult;
+
+    int8_t ns = (int8_t) (speed * cosf(radians(course)));
+    int8_t ew = (int8_t) (speed * sinf(radians(course)));
+
+    int16_t vs10 = (int16_t) roundf(vsf * 10.0f);
+    pkt->vs = this_aircraft->stealth ? 0 : vs10 >> pkt->smult;
+
+    pkt->type = 0; /* Air V6 position */
+    pkt->addr = id & 0x00FFFFFF;
+
+#if !defined(SOFTRF_ADDRESS)
+    pkt->addr_type = ADDR_TYPE_FLARM; /* ADDR_TYPE_ANONYMOUS */
+#else
+    pkt->addr_type = (pkt->addr == SOFTRF_ADDRESS ?
+                      ADDR_TYPE_ICAO : ADDR_TYPE_FLARM); /* ADDR_TYPE_ANONYMOUS */
+#endif
+
+    pkt->parity = 0;
+
+    pkt->stealth  = this_aircraft->stealth;
+    pkt->no_track = this_aircraft->no_track;
+
+    pkt->aircraft_type = acft_type;
+
+    pkt->gps = 323;
+
+    pkt->lat = ((lat >> 7) + (lat & 0x40 ? (lat < 0 ? -1 : 1) : 0)) & 0x7FFFF;
+    pkt->lon = ((lon >> 7) + (lon & 0x40 ? (lon < 0 ? -1 : 1) : 0)) & 0xFFFFF;
+
+    pkt->alt = alt < 0 ? 0 : alt;
+
+    pkt->airborne = ((int) speedf) >= pgm_read_byte(&legacy_GS_threshold[acft_type]) ? 1 : 0;
+
+    pkt->ns[0] = ns; pkt->ns[1] = ns; pkt->ns[2] = ns; pkt->ns[3] = ns;
+    pkt->ew[0] = ew; pkt->ew[1] = ew; pkt->ew[2] = ew; pkt->ew[3] = ew;
+
+    pkt->_unk1 = 0;
+    pkt->_unk2 = 0;
+    pkt->_unk3 = 0;
+//    pkt->_unk4 = 0;
+
+    for (ndx = 0; ndx < sizeof (legacy_v6_packet_t); ndx++) {
+      pkt_parity += parity(*(((unsigned char *) pkt) + ndx));
+    }
+
+    pkt->parity = (pkt_parity % 2);
+
+    make_v6_key(key, timestamp , (pkt->addr << 8) & 0xffffff);
+
+#if 0
+    Serial.print(key[0]);   Serial.print(", ");
+    Serial.print(key[1]);   Serial.print(", ");
+    Serial.print(key[2]);   Serial.print(", ");
+    Serial.println(key[3]);
+#endif
+    btea((uint32_t *) pkt + 1, 5, key);
+
+    return (sizeof(legacy_v6_packet_t));
+}
+
+#endif /* EXCLUDE_AIR6 */
+
+#if defined(EXCLUDE_AIR7)
+
+bool legacy_decode(void *legacy_pkt, ufo_t *this_aircraft, ufo_t *fop) {
+
+    return legacy_v6_decode(legacy_pkt, this_aircraft, fop);
+}
+
+size_t legacy_encode(void *legacy_pkt, ufo_t *this_aircraft) {
+
+    return legacy_v6_encode(legacy_pkt, this_aircraft);
+}
+
+#else
+/*
+ * https://pastebin.com/YB1ppAbt
+ */
+
+//#define USE_INTERLEAVING
+//#define EXCLUDE_AIR6
+
+static const uint16_t lon_div_table[] = {
+   53,  53,  54,  54,  55,  55,
+   56,  56,  57,  57,  58,  58,  59,  59,  60,  60,
+   61,  61,  62,  62,  63,  63,  64,  64,  65,  65,
+   67,  68,  70,  71,  73,  74,  76,  77,  79,  80,
+   82,  83,  85,  86,  88,  89,  91,  94,  98, 101,
+  105, 108, 112, 115, 119, 122, 126, 129, 137, 144,
+  152, 159, 167, 174, 190, 205, 221, 236, 252,
+  267, 299, 330, 362, 425, 489, 552, 616, 679, 743, 806, 806
+};
+
+static int descale(unsigned int value, unsigned int mbits, unsigned int ebits)
 {
-    unsigned int offset = (1 << mbits);
-    unsigned int signbit = (offset << ebits);
-    unsigned int negative = 0;
-    if (sbits != 0)
-        negative = (value & signbit);
-    value &= (signbit - 1);           // ignores signbit and higher
+    unsigned int offset   = (1 << mbits);
+    unsigned int signbit  = (offset << ebits);
+    unsigned int negative = (value & signbit);
+
+    value &= (signbit - 1);
+
     if (value >= offset) {
         unsigned int exp = value >> mbits;
         value &= (offset - 1);
@@ -352,970 +395,262 @@ int descale( unsigned int value, unsigned int mbits, unsigned int ebits, unsigne
         value <<= exp;
         value -= offset;
     }
-    return (negative? -(int)value : value);
+
+    return (negative ? -(int)value : value);
 }
 
-// interpret the data fields in the 2024 protocol packet
-//     https://pastebin.com/YB1ppAbt
-bool latest_decode(void* buffer, container_t* this_aircraft, ufo_t* fop)
+static unsigned int enscale_unsigned(unsigned int value,
+                                     unsigned int mbits,
+                                     unsigned int ebits)
 {
-    //uint32_t timestamp = (uint32_t) this_aircraft->timestamp;
-    //uint32_t timestamp = (uint32_t) OurTime;
-    uint32_t timestamp = (uint32_t) RF_time;   // incremented in RF.cpp 300 ms after PPS
+    unsigned int offset  = (1 << mbits);
+    unsigned int max_val = (offset << ebits) - 1;
 
-#if 0
-    if (settings->nmea_d || settings->nmea2_d) {
-      if (settings->debug_flags & DEBUG_LEGACY) {
-        /* output the raw (encrypted) packet as a whole, in hex */
-        snprintf_P(NMEABuffer, sizeof(NMEABuffer),
-          PSTR("$PSRFR,%ld,%06X,%s\r\n"),
-          timestamp, fop->addr,
-          bytes2Hex((byte *)buffer, sizeof (latest_packet_t)));
-        //Serial.print(NMEABuffer);
-        NMEAOutD();
-      }
-    }
-#endif
+    if (value >= offset) {
+      unsigned int e      = 0;
+      unsigned int m      = offset + value;
+      unsigned int mlimit = offset + offset - 1;
 
-    /* decrypt packet */
-    uint32_t *wp = (uint32_t *) buffer;
-    btea2(wp, false);
-    scramble(wp, timestamp);
-
-    latest_packet_t* pkt = (latest_packet_t *) buffer;
-
-#if 0
-    if (settings->nmea_d || settings->nmea2_d) {
-      if (settings->debug_flags & DEBUG_LEGACY) {
-        if (settings->debug_flags & DEBUG_DEEPER) {
-          /* output the raw (but decrypted) packet as a whole, in hex */
-          snprintf_P(NMEABuffer, sizeof(NMEABuffer),
-            PSTR("$PSRFB,%ld,%06X,%s\r\n"),
-            timestamp, fop->addr,
-            bytes2Hex((byte *)pkt, sizeof (latest_packet_t)));
-          //Serial.print(NMEABuffer);
-          NMEAOutD();
-          if ((timestamp & 0x0F) != pkt->timebits)
-              Serial.println("timestamp != timebits");   // local & remote time out of sync
-        }
-      }
-    }
-#endif
-
-    // discard packets that look like a decryption error
-    // so far it seems that the last byte of the packet is always 0 if decrypted correctly
-    // do not insist on exact timebits if relayed in original encryption
-    unsigned int timebits = pkt->timebits;
-    unsigned int localbits = (timestamp & 0x0F);
-    bool time_error = (localbits != timebits);
-    // allow being off-by-one (but not at the rollover when one is zero)
-    if (localbits + 1 == timebits)
-        time_error = false;
-    else if (localbits == timebits + 1)
-        time_error = false;
-    if (time_error) {
-        if (localbits == 0) {
-            Serial.printf("decrypt time err - local rolled over early %d %d\r\n", localbits, timebits);
-        // } else if (timebits == 0) {   // meaningless, timebits was not decrypted correctly
-        } else {
-            Serial.printf("decrypt time error > 1  - not at roll over %d %d\r\n", localbits, timebits);
-        }
-        Serial.print("- at time: ");  Serial.println((uint32_t)OurTime);
-        return false;
-    }
-    if (pkt->lastbyte != 0 || pkt->needs3 != 3) {
-        Serial.print("rejecting bad decrypt with OK timebits at time ");
-        Serial.println((uint32_t)OurTime);
-        return false;
-    }
-
-    //fop->timestamp = timestamp;
-    //fop->gnsstime_ms = millis();
-
-    fop->airborne = (pkt->airborne > 1);
-    if (fop->relayed && fop->airborne)
-        fop->tx_type  = TX_TYPE_ADSB;    // assumption
-    fop->protocol = RF_PROTOCOL_LATEST;
-
-    fop->stealth   = pkt->stealth;
-    fop->no_track  = pkt->no_track;
-    if (settings->debug_flags & DEBUG_RELAY)  fop->no_track = 0;   // for testing
-    fop->aircraft_type = pkt->aircraft_type;
-//Serial.printf("rcvd AC type: %d\n", fop->aircraft_type);
-
-    int alt = descale(pkt->alt,12,1,0) - 1000;
-//Serial.printf("altitude: %d\n", alt);
-    fop->altitude = (float) alt;        // was  - this_aircraft->geoid_separation;
-
-    float ref_lat = this_aircraft->latitude;
-    float ref_lon = this_aircraft->longitude;
-
-    int32_t round_lat;
-    if (ref_lat < 0.0)
-        round_lat = -(((int32_t) (-ref_lat * 1e7f) + 26) / 52);
-    else
-        round_lat = ((int32_t) (ref_lat * 1e7f) + 26) / 52;
-    int32_t ilat = pkt->lat;
-    ilat = (ilat - round_lat) & 0x0FFFFF;
-    if (ilat >= 0x080000) ilat -= 0x100000;
-    float lat = (float)((ilat + round_lat) * 52) * 1e-7f;
-//Serial.printf("latitude: %f\n", lat);
-    fop->latitude = lat;
-
-    int d = londiv((int)fabs(lat));
-
-    int32_t round_lon;
-    if (ref_lon < 0.0)
-        round_lon = -(((int32_t) (-ref_lon * 1e7f) + (d>>1)) / d);
-    else
-        round_lon = ((int32_t) (ref_lon * 1e7f) + (d>>1)) / d;
-    int32_t ilon = pkt->lon;
-    ilon = (ilon - round_lon) & 0x0FFFFF;
-    if (ilon >= 0x080000) ilon -= 0x0100000;
-    float lon = (float)((ilon + round_lon) * d) * 1e-7f;
-//Serial.printf("longitude: %f\n", lon);
-    fop->longitude = lon;
-
-    int32_t turnrate = descale(pkt->turnrate,6,2,1);
-    fop->turnrate = 0.05 * (float)turnrate;   // hopefully deg/sec
-//Serial.printf("turnrate: %f deg/sec\n", fop->turnrate);
-    fop->circling = (pkt->airborne == 3) ? (turnrate < 0 ? -1 : 1) : 0;
-
-    int16_t speed10 = descale(pkt->speed,8,2,0);
-//Serial.printf("speed10: %d\n", speed10);           // speed, in units of tenths of meters per second
-    fop->speed = (float)(1.0 / (10.0 * _GPS_MPS_PER_KNOT)) * (float)speed10;
-//Serial.printf("speed: %.1f knots\n", fop->speed);
-
-    int vs10 = descale(pkt->vs,6,2,1);
-    fop->vs = ((float) vs10) * (float)(_GPS_FEET_PER_METER * 6.0);
-//Serial.printf("VS10? %d\n", vs10);
-
-    int course = ((((uint32_t)pkt->course) & 0x03FF) >> 1);    // course as degrees 0-360
-    fop->course = (float) course;
-//Serial.printf("course: %d\n", course);
-
-    //int gpsA = descale(pkt->gpsA,3,3,0) / 10;
-//Serial.printf("gpsA: 0x%X -> %d\n", pkt->gpsA, gpsA);
-    //int gpsB = descale(pkt->gpsB,2,3,0) >> 2;
-//Serial.printf("gpsB: 0x%X -> %d\n", pkt->gpsB, gpsB);
-
-    //int32_t unk8 = pkt->unk8;
-//Serial.printf("unk8: %d  %x\n", unk8, unk8);
-
-#if 0
-    /* send received radio packet data out via NMEA for debugging */
-    if (settings->nmea_d || settings->nmea2_d) {
-      if (settings->debug_flags & DEBUG_LEGACY) {
-        /* fields interpreted in packet */
-        snprintf_P(NMEABuffer, sizeof(NMEABuffer),
-          PSTR("$PSRFL,%ld,%06X,%.6f,%.6f,%.0f\r\n"),
-          timestamp, fop->addr, fop->latitude, fop->longitude, fop->altitude);
-        NMEAOutD();
-        /* mystery fields in packet */
-        snprintf_P(NMEABuffer, sizeof(NMEABuffer),
-          PSTR("$PSRFX,%ld,%06X,%d,%d,%d,%d,%d,%d\r\n"),
-          timestamp, fop->addr, turnrate, speed10, vs10, course, pkt->airborne, pkt->unk8);
-        NMEAOutD();
-        if (settings->debug_flags & DEBUG_DEEPER) {
-          /* also output ownship data */
-          float speedf = this_aircraft->speed * _GPS_MPS_PER_KNOT; /* m/s */
-          float fvs10 = this_aircraft->vs * (float)(10.0/ (_GPS_FEET_PER_METER * 60.0)); /* vs10 */
-          snprintf_P(NMEABuffer, sizeof(NMEABuffer),
-            PSTR("$PSRFA,%ld,%06X,%.6f,%.6f,%.0f,%.0f,%.0f,%.1f,%.1f\r\n"),
-            timestamp, fop->addr,
-            this_aircraft->latitude, this_aircraft->longitude, this_aircraft->altitude,
-            speedf, this_aircraft->course, this_aircraft->turnrate, fvs10);
-          NMEAOutD();
-        }
-      }
-    }
-#endif
-
-    // do some sanity checks on the data
-    if (fabs(fop->latitude - this_aircraft->latitude) > 1.0
-     || fabs(fop->longitude - this_aircraft->longitude) > InvCosLat()
-     || course > 360 )
-    {
-        Serial.println("implausible data - rejecting packet");
-        return false;
-    }
-
-    return true;
-}
-
-// Decode some of the FLARM text message types
-// - XCsoar parses the periodic messages plus VHF (limited to one frequency)
-
-void pflam_decode(void *buffer, container_t *cip, ufo_t *fop) {     // fop has addr, addr_type
-
-    if ((settings->nmea_t & NMEA_T_PFLAM == 0) && (settings->nmea2_t & NMEA_T_PFLAM == 0))
-        return;
-    // - also done in NMEA_PFLAM(), but check here, to avoid wasting CPU time decrypting PFLAM
-
-    /* find this aircraft in the tracking table
-         - already done in legacy_decode(), cip passed
-    container_t *cip = NULL;
-    for (int i=0; i < MAX_TRACKING_OBJECTS; i++) {
-        if (Container[i].addr == fop->addr) {
-            cip = &Container[i];
-            break;
-        }
-    }
-    if (cip == NULL)   // not found
-        return;
-    */
-
-//Serial.println("pflam_decode()...");
-
-    // btea() seems to choke on odd addresses, so copy
-    uint8_t *bp = (uint8_t *) buffer;
-    uint32_t wp[5];
-    char *cp = (char *) wp;
-    memcpy( cp, &bp[7], 17 );
-
-    uint8_t pflam_type = bp[6];
-#if 1
-    if (pflam_type > PFLAM_VER) {
-        if (settings->debug_flags & 0x10000000) {
-          /* output the raw non-traffic packet as a whole, as hex */
-          snprintf_P(NMEABuffer, sizeof(NMEABuffer),
-            PSTR("$PSRFM,%ld,%06X,%d,%s\r\n"),
-            RF_time, fop->addr, pflam_type,
-            bytes2Hex((byte *)buffer, sizeof (latest_packet_t)));
-          //Serial.print(NMEABuffer);
-          NMEAOutD();
-        }
-    }
-#endif
-    if (pflam_type == PFLAM_UCST) {
-        if ((wp[0] & 0x00FFFFFF) != ThisAircraft.addr)
-            return;                 // not addressed to us
-        // <<< this may need to be moved to after decrypt_text_msg()
-    }
-    if (pflam_type >= PFLAM_VER && pflam_type <= PFLAM_METAR)
-        return;                     // not implemented
-    if (pflam_type > PFLAM_UCST)
-        return;                     // invalid
-
-    decrypt_text_msg(wp);  // <<< not clear how this handles UCST
-
-    NMEA_PFLAM(pflam_type, cip, (pflam_type==PFLAM_UCST? (uint8_t *)&cp[4] : (uint8_t *)&cp[0]));
-
-    // try and relay some messages from landed-out aircraft
-    if (ground_status == GROUND_STATUS_AIRBORNE) {
-      if (pflam_type == PFLAM_ATYPE || pflam_type == PFLAM_BCST) {
-        legacy_packet_t *pkt = (legacy_packet_t *) buffer;
-        if (pkt->addr_type < 3) {   // not already relayed
-          if (strcmp(cp, "DISTRESS") == 0 || strcmp(cp, "LANDED OUT") == 0) {
-            memcpy( (void *)&message_to_relay, buffer, sizeof(latest_packet_t) );
-            have_message_to_relay = true;
+      while (m > mlimit) {
+          m >>= 1;
+          e += offset;
+          if (e > max_val) {
+              return (max_val);
           }
-        }
       }
+      m -= offset;
+      value = (e | m);
     }
 
-    if (pflam_type > PFLAM_ACALL)
-        return;
-
-    // try and fill in callsign from received messages
-    cp[17] = '\0';         // terminator for strcpy() below
-    uint8_t *lastchar = &cip->callsign[CALLSIGN_LEN-1];
-    // if we don't have a callsign, use ATYPE or AREG for now
-    if (pflam_type == PFLAM_ATYPE) {
-        if (cip->callsign[0] != '\0')
-            return;    // already have something
-        *lastchar = '-';    // marks as ATYPE
-    } else if (pflam_type == PFLAM_PNAME) {
-        if (cip->callsign[0] != '\0' && *lastchar != '-')
-            return;    // already have something better
-        *lastchar = '+';    // marks as PNAME
-    } else if (pflam_type == PFLAM_AREG) {
-        if (cip->callsign[0] != '\0' && *lastchar != '-'  && *lastchar != '+')
-            return;    // already have something other than ATYPE or PNAME
-        *lastchar = '!';     // overwrite '?' from computed N-number
-    } else if (pflam_type == PFLAM_ACALL) {    // always copy that
-        *lastchar = '\0';    // overwrite '?' from computed N-number
-    } else {
-        return;        // shouldn't happen
-    }
-    strcpy((char *)cip->callsign, cp);  // assumes CALLSIGN_LEN > text msg len of 17
+    return (value);
 }
 
-bool legacy_decode(void *buffer, container_t *this_aircraft, ufo_t *fop) {
+static unsigned int enscale_signed(  signed int value,
+                                   unsigned int mbits,
+                                   unsigned int ebits)
+{
+    unsigned int offset  = (1 << mbits);
+    unsigned int signbit = (offset << ebits);
+    unsigned int max_val = signbit - 1;
+    unsigned int sign    = 0;
 
-    legacy_packet_t *pkt = (legacy_packet_t *) buffer;
-
-    fop->addr = pkt->addr;
-
-    if (fop->addr == settings->ignore_id)
-        return false;                 /* ID told in settings to ignore */
-
-    if (fop->addr == ThisAircraft.addr) {
-        if (ground_status >= GROUND_STATUS_NEED_MED || ground_status == GROUND_STATUS_NEED_RIDE) {
-            // if "seeing itself" is via requested relay, show it
-            // Serial.println("Received own ID - relayed as landed out");
-        } else {
-            Serial.println("warning: received same ID as this aircraft");
-            return false;
-        }
+    if (value < 0) {
+      value = -value;
+      sign  = signbit;
     }
 
-    container_t *cip = NULL;
-    for (int i=0; i < MAX_TRACKING_OBJECTS; i++) {
-      if (Container[i].addr == fop->addr) {
-        cip = &Container[i];
-        if (RF_last_crc != 0 && RF_last_crc == cip->last_crc) {
-          //Serial.println("duplicate packet");  // usually duplicated in 2nd time slot
-          bool exempt = (Container[i].aircraft_type == AIRCRAFT_TYPE_UNKNOWN
-                          && settings->altprotocol != RF_PROTOCOL_NONE
-                          && (RF_time & 0x0F) == 0x0F);
-             // exempt last slot in 16 sec cycle for landed-out relay in alt-protocol
-          if (! exempt)
-              return false;
+    unsigned int rval;
+    if (value >= offset) {
+      unsigned int e      = 0;
+      unsigned int m      = offset + (unsigned int) value;
+      unsigned int mlimit = offset + offset - 1;
+
+      while (m > mlimit) {
+        m >>= 1;
+        e += offset;
+        if (e > max_val) {
+          return (sign | max_val);
         }
-        break;
-      } else if (excess[i].addr == fop->addr) {        // not tracked but known as far
-          return false;
       }
+      m -= offset;
+      rval = (sign | e | m);
+    } else {
+      rval = (sign | (unsigned int) value);
     }
-    fop->last_crc = RF_last_crc;
 
-    fop->relayed = false;
-    if (pkt->addr_type > 3) {
-        // probably air-relayed packet
-        //   but do some sanity checks below
-        fop->relayed = true;
+    return (rval);
+}
+
+bool legacy_decode(void *legacy_pkt, ufo_t *this_aircraft, ufo_t *fop) {
+    const uint32_t xxtea_key[4] = LEGACY_KEY5;
+    uint32_t key_v7[4];
+
+    legacy_v7_packet_t *pkt = (legacy_v7_packet_t *) legacy_pkt;
+
+#if !defined(EXCLUDE_AIR6)
+    if (pkt->type == 0) { /* Air V6 position */
+      return legacy_v6_decode(legacy_pkt, this_aircraft, fop);
     }
-    fop->addr_type = pkt->addr_type & 3;
-    // but leave pkt->addr_type as is, or decryption will fail
+#endif /* EXCLUDE_AIR6 */
 
-    //uint32_t timestamp = (uint32_t) this_aircraft->timestamp;
-    //uint32_t timestamp = (uint32_t) OurTime;
-    uint32_t timestamp = (uint32_t) RF_time;   // incremented in RF.cpp 300 ms after PPS
-    fop->timestamp = timestamp;
-    fop->gnsstime_ms = millis();
-
-    if (pkt->msg_type == 2)
-        return latest_decode(buffer, this_aircraft, fop);
-
-    if (pkt->msg_type == 3) {
-        if (cip != NULL && max_alarm_level == ALARM_LEVEL_NONE)
-            pflam_decode(buffer, cip, fop);  // fop already has addr, addr_type
+    if (pkt->type != 2) { /* not Air V7 position */
         return false;
     }
 
-    if (pkt->msg_type != 0) {
-        if (settings->nmea_d || settings->nmea2_d)
-            Serial.println("skipping packet msg_type neither 2 nor 0 nor 3");
-        return false;
-    }
+    uint32_t *wpkt     = (uint32_t *) legacy_pkt;
+    uint32_t timestamp = (uint32_t) this_aircraft->timestamp;
 
-#if 0
-    if (! fop->relayed) {
-        //Serial.print("received V6 packet from ID ");
-        //Serial.println(fop->addr,HEX);
-        snprintf_P(NMEABuffer, sizeof(NMEABuffer), PSTR("$PSRF6,%06X\r\n"), fop->addr);
-        Serial.print(NMEABuffer);
-        NMEAOutD();
-#if defined(USE_SD_CARD)
-        if (SD_is_mounted)
-            FlightLogComment(NMEABuffer+2);   // it will prepend LSRF
-#endif
-    }
-#endif
+    btea(&wpkt[2], -4, xxtea_key);
 
-    // decrypt and decode old legacy protocol:
+    key_v7[0]          = wpkt[0];
+    key_v7[1]          = wpkt[1];
+    key_v7[2]          = timestamp >> 4;
+    key_v7[3]          = LEGACY_KEY4;
 
-    uint32_t key[4];
-    int ndx;
-    uint8_t pkt_parity=0;
+    make_v7_key(key_v7);
 
-    make_key(key, timestamp, (pkt->addr << 8) & 0xffffff);
-    btea((uint32_t *) pkt + 1, -5, key);
+    wpkt[2] ^= key_v7[0];
+    wpkt[3] ^= key_v7[1];
+    wpkt[4] ^= key_v7[2];
+    wpkt[5] ^= key_v7[3];
 
-    for (ndx = 0; ndx < sizeof (legacy_packet_t); ndx++) {
-      pkt_parity += parity(*(((unsigned char *) pkt) + ndx));
-    }
-    if (pkt_parity & 0x01) {
-        //if (settings->nmea_p)
-          Serial.println(F("$PSRFE,bad parity of decrypted packet"));
-        return false;
-    }
+    fop->protocol      = RF_PROTOCOL_LEGACY;
 
-    uint8_t unk2 = pkt->_unk2;
+    fop->addr          = pkt->addr;
+    fop->addr_type     = pkt->addr_type;
+    fop->timestamp     = timestamp;
 
-    float ref_lat = this_aircraft->latitude;
-    float ref_lon = this_aircraft->longitude;
-
-    // this section revised by MB on 220526
-    int32_t round_lat, round_lon;
-    if (ref_lat < 0.0)
-        round_lat = -(((int32_t) (-ref_lat * 1e7f) + 0x40) >> 7);
-    else
-        round_lat = ((int32_t) (ref_lat * 1e7f) + 0x40) >> 7;
-    int32_t ilat = ((int32_t)pkt->lat - round_lat) & 0x07FFFF;
-    if (ilat >= 0x040000) ilat -= 0x080000;
-    float lat = (float)((ilat + round_lat) << 7) * 1e-7f;
-    if (ref_lon < 0.0)
-        round_lon = -(((int32_t) (-ref_lon * 1e7f) + 0x40) >> 7);
-    else
-        round_lon = ((int32_t) (ref_lon * 1e7f) + 0x40) >> 7;
-    int32_t ilon = ((int32_t)pkt->lon - round_lon) & 0x0FFFFF;
-    if (ilon >= 0x080000) ilon -= 0x0100000;
-    float lon = (float)((ilon + round_lon) << 7) * 1e-7f;
-
-    // do some sanity checks on the data
-    if (fabs(lat - this_aircraft->latitude) > 1.0
-     || fabs(lon - this_aircraft->longitude) > InvCosLat())
-    {
-        Serial.println("too far away - rejecting packet");
-        return false;
-    }
-
-    uint8_t smult = pkt->smult;
-    float nsf = (float) (((int) pkt->ns[0]) << smult);      /* quarter-meters per sec */
-    float ewf = (float) (((int) pkt->ew[0]) << smult);
-    float course = R2D * atan2(ewf, nsf);
-    if (course < 0.0)
-        course += 360.0f;
-    float speed4 = hypot(nsf, ewf);
-    float interval, factor;
-    if (pkt->aircraft_type == AIRCRAFT_TYPE_TOWPLANE) {      // known 4-second intervals
-        //interval = 4.0;
-        factor = (1.0/4.0);
-    } else if (pkt->aircraft_type == AIRCRAFT_TYPE_DROPPLANE) {   // unverified assumptions
-        //interval = 4.0;
-        factor = (1.0/4.0);
-    } else if (pkt->aircraft_type == AIRCRAFT_TYPE_POWERED) {
-        //interval = 4.0;
-        factor = (1.0/4.0);
-    } else if (unk2 == 1) {
-        //interval = 2.0;
-        factor = (1.0/2.0);
-    } else {                                          // circling gliders
-        //interval = 3.0;
-        factor = (1.0/3.0);
-    }
-    float turnrate = 0;
-    if (speed4 > 0) {
-      float nextcourse = R2D * atan2((float)pkt->ew[1], (float)pkt->ns[1]);
-      if (nextcourse < 0.0)
-          nextcourse += 360.0f;
-      float turnangle = (nextcourse - course);
-      if (turnangle >  270.0f) turnangle -= 360.0f;
-      if (turnangle < -270.0f) turnangle += 360.0f;
-      turnrate = turnangle * factor;
-      /* adjust course direction for turning during time between "now" and [0] */
-      // it appears that the time of [0] after "now" is same as the interval between [0] & [1]
-      // course -= interval * turnrate;
-      course -= turnangle;
-      if (course >  360.0f) course -= 360.0f;
-      if (course < -360.0f) course += 360.0f;
-    }
-
-    uint16_t vs_u16 = pkt->vs;
-    int16_t vs_i16 = (int16_t) (vs_u16 | (vs_u16 & (1<<9) ? 0xFC00U : 0));
-    int16_t vs10 = vs_i16 << smult;
-
-    int16_t alt = pkt->alt ; /* relative to WGS84 ellipsoid */
-
-    fop->airborne = pkt->airborne;
-    fop->protocol = RF_PROTOCOL_LEGACY;
-    if (fop->relayed && fop->airborne) {
-        //fop->protocol = RF_PROTOCOL_ADSB_1090;   // assumption
-        fop->tx_type = TX_TYPE_ADSB;   // assumption
-    } // else tx_type will be set to TX_TYPE_FLARM in ParseData()
-
-    /* FLARM sometimes sends packets with implausible data */
-    bool implausible = false;
-    if (fop->airborne == 0 && (vs10 > 150 || vs10 < -150))
-        implausible = true;
-    if (unk2 == 2)   // appears with implausible data in speed fields
-        implausible = true;
-    /* if (fop->relayed) */ {   // additional sanity checks
-        if (speed4 > 600.0f)
-            implausible = true;
-        if (fabs(turnrate) > 100.0f)
-            implausible = true;
-    }
-    if (implausible) {
-        Serial.println("implausible data - rejecting packet");
-        return false;
-    }
-
-    if (unk2 == 0)
-        fop->circling = 1;   // to the right
-    else if (unk2 == 3)
-        fop->circling = -1;
-    else
-        fop->circling = 0;
-
-    /* adjust position to "now" - it sent a position 2 sec into future */
-    float course2 = course - turnrate;     // average course over the previous 2 seconds
-    float offset = speed4 * (float)(2.0 / 4.0 / 111300.0);   // degslat/sec * 2 sec = degs moved
-    fop->latitude  = lat - (offset * cos(D2R * course2));
-    fop->longitude = lon - (offset * sin(D2R * course2) * InvCosLat());
-
-    fop->altitude = (float) alt;   // was  - this_aircraft->geoid_separation;
-    fop->speed = (float)(1.0 / (4.0 * _GPS_MPS_PER_KNOT)) * speed4;
+    fop->stealth       = pkt->stealth;
+    fop->no_track      = pkt->no_track;
     fop->aircraft_type = pkt->aircraft_type;
-    fop->course = course;
-//    fop->heading = heading;
-    fop->turnrate = turnrate;
-         /* this is as reported by FLARM, which is ground-reference - at time [0]? */
-    fop->vs = ((float) vs10) * (_GPS_FEET_PER_METER * 6.0f);
-    fop->stealth = pkt->stealth;
-    fop->no_track = pkt->no_track;
-    /* There is no need to keep the ns[] & ew[] data  */
-    /* We already computed course and speed from them */
-    //fop->fla_ns[0] = ((int16_t) pkt->ns[0]) << smult;
-    //fop->fla_ns[1] = ((int16_t) pkt->ns[1]) << smult;
-    //fop->fla_ew[0] = ((int16_t) pkt->ew[0]) << smult;
-    //fop->fla_ew[1] = ((int16_t) pkt->ew[1]) << smult;
+
+    float ref_lat      = this_aircraft->latitude;
+    float ref_lon      = this_aircraft->longitude;
+    float geo_separ    = this_aircraft->geoid_separation;
+
+    int16_t alt = descale(pkt->alt, 12, 1) - 1000 ; /* relative to WGS84 ellipsoid */
+    fop->altitude      = (float) alt - geo_separ;
+
+    int32_t round_lat  = (int32_t) (ref_lat * 1e7) / 52;
+    int32_t lat        = (pkt->lat - round_lat) % (uint32_t) 0x100000;
+    if (lat >= 0x080000) lat -= 0x100000;
+    lat                = ((lat + round_lat) * 52) /* + 0x40 */;
+    fop->latitude      = (float)lat / 1e7;
+
+    int ilat           = (int)fabs(fop->latitude);
+    if (ilat > 89) { ilat = 89; }
+    int32_t lon_div    = (ilat < 14) ? 52 : lon_div_table[ilat-14];
+
+    int32_t round_lon  = (int32_t) (ref_lon * 1e7) / lon_div;
+    int32_t lon        = (pkt->lon - round_lon) % (uint32_t) 0x100000;
+    if (lon >= 0x080000) lon -= 0x100000;
+    lon                = ((lon + round_lon) * lon_div) /* + 0x40 */;
+    fop->longitude     = (float)lon / 1e7;
+
+    uint16_t speed10   = (uint16_t) descale(pkt->hs, 8, 2);
+    fop->speed         = speed10 / (10 * _GPS_MPS_PER_KNOT);
+
+    int16_t vs10       = (int16_t) descale(pkt->vs, 6, 2);
+    fop->vs            = ((float) vs10) * (_GPS_FEET_PER_METER * 6.0);
+
+    float course       = pkt->course;
+    fop->course        = course / 2;
+
+    /* TODO */
 
 #if 0
-    /* send received radio packet data out via NMEA for debugging */
-    if (settings->nmea_d || settings->nmea2_d) {
-      if (settings->debug_flags & DEBUG_LEGACY) {
-        int16_t ns[4], ew[4];
-        int i;
-        for (i=0; i<4; i++) {
-           ns[i] = ((int16_t) pkt->ns[i]) << smult;
-           ew[i] = ((int16_t) pkt->ew[i]) << smult;
-        }
-        snprintf_P(NMEABuffer, sizeof(NMEABuffer),
-          PSTR("$PSRFL,%06X,%ld,%.6f,%.6f,%.1f,%.1f,%.1f,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\r\n"),
-          fop->addr, (int32_t)fop->gnsstime_ms /* - (int32_t)ThisAircraft.gnsstime_ms */,
-          fop->latitude, fop->longitude, fop->altitude,
-          course, turnrate, vs10, smult, fop->airborne, unk2,
-          ns[0], ns[1], ns[2], ns[3], ew[0], ew[1], ew[2], ew[3]);
-        NMEAOutD();
-        if (settings->debug_flags & DEBUG_DEEPER) {
-          /* also output the raw (but decrypted) packet as a whole, in hex */
-          snprintf_P(NMEABuffer, sizeof(NMEABuffer), PSTR("$PSRFB,%06X,%ld,%s\r\n"),
-            fop->addr, timestamp,
-            bytes2Hex((byte *)pkt, sizeof(legacy_packet_t)));
-          NMEAOutD();
-        }
-      }
+    if (pkt->tstamp == ( timestamp    & 0xF) ||
+        pkt->tstamp == ((timestamp-1) & 0xF) ||
+        pkt->tstamp == ((timestamp+1) & 0xF)) {
+      return true;
+    } else {
+      return false;
     }
 #else
-if (settings->nmea_d || settings->nmea2_d)
-Serial.println("decoded old FLARM protocol");
-#endif
-
     return true;
+#endif
 }
 
-bool flr_adsl_decode(void *buffer, container_t *this_aircraft, ufo_t *fop) {
+size_t legacy_encode(void *legacy_pkt, ufo_t *this_aircraft) {
 
-    if (RF_last_protocol==RF_PROTOCOL_ADSL)
-        return adsl_decode(buffer, this_aircraft, fop);
-    if (RF_last_protocol==RF_PROTOCOL_LATEST || RF_last_protocol==RF_PROTOCOL_LEGACY)
-        return legacy_decode(buffer, this_aircraft, fop);
-    return false;
-}
-
-// transmit a periodic text message
-bool pflam_encode(latest_packet_t *pkt)
-{
-    if (have_message_to_relay && ground_status == GROUND_STATUS_AIRBORNE) {
-        // relay messages from other landed-out aircraft instead of ours
-        memcpy ((uint8_t *)pkt, (uint8_t *)&message_to_relay, sizeof(legacy_packet_t));
-        pkt->addr_type |= 4;   // mark as relayed
-        have_message_to_relay = false;
-        return true;
+#if !defined(EXCLUDE_AIR6) && defined(USE_INTERLEAVING)
+    if (RF_Time_Slots.current == 0) {
+      return legacy_v6_encode(legacy_pkt, this_aircraft);
     }
+#endif /* USE_INTERLEAVING */
 
-    bool pflam_output = ((settings->nmea_t & NMEA_T_PFLAM != 0) || (settings->nmea2_t & NMEA_T_PFLAM != 0));
-    if (! pflam_output || max_alarm_level != ALARM_LEVEL_NONE)
-        return false;
-    static uint8_t pflam_type = PFLAM_AREG;
-    const char *txt;
-    ++pflam_type;
-    if (pflam_type == PFLAM_PNAME) {
-        txt = settings->igc_pilot;
-    } else if (pflam_type == PFLAM_ATYPE) {
-        txt = settings->igc_type;
-    } else if (pflam_type == PFLAM_ACALL) {
-        txt = settings->igc_cs;
-        if (txt[0] == '\0')
-            txt = settings->callsign;
-    } else if (pflam_type == PFLAM_VER) {
-        txt = "";  // may be replaced by landed-out message below
-    } else {   // if (pflam_type > PFLAM_VER)
-        pflam_type = PFLAM_AREG;
-        txt = settings->igc_reg;
-    }
-    uint8_t sent_type = pflam_type;
-    if (ground_status >= GROUND_STATUS_NEED_MED || ground_status == GROUND_STATUS_NEED_RIDE) {
-        // in case of distress, or landed out
-        // override aircraft type with message, also send a BCST
-        if (pflam_type == PFLAM_VER)
-            sent_type = PFLAM_BCST;
-        if (sent_type == PFLAM_ATYPE || sent_type == PFLAM_BCST) {
-            if (ground_status >= GROUND_STATUS_NEED_MED)
-                txt = "DISTRESS";
-            else
-                txt = "LANDED OUT";
-        }
-    }
-    if (txt[0] == '\0' || txt[0] == ' ')
-        return false;
-Serial.print("pflam_encode() ");
-Serial.print(sent_type);
-Serial.print(" ");
-Serial.println(txt);
-    uint32_t wp[5];
-    char *bp = (char *) wp;
-    memcpy( bp, txt, 17 );
-    encrypt_text_msg(wp);
-    uint8_t *pp = (uint8_t *) pkt;
-    pp[4] = 0;
-    pp[5] = 0;
-    pp[6] = sent_type;
-    memcpy( &pp[7], bp, 17 );
-    // assume pkt->addr & addr_type have already been filled in
-    pkt->msg_type = 3;
-    return true;
-}
+    const uint32_t xxtea_key[4] = LEGACY_KEY5;
+    uint32_t key_v7[4];
 
-// fill in the data fields in the new 2024 protocol packet
-size_t latest_encode(void *pkt_buffer, container_t *aircraft)
-{
-    latest_packet_t *pkt = (latest_packet_t *) pkt_buffer;
-    // addr & addr_type already pre-filled from legacy_encode()
+    volatile legacy_v7_packet_t *pkt = (legacy_v7_packet_t *) legacy_pkt;
+    uint32_t *wpkt     = (uint32_t *) legacy_pkt;
 
-    uint32_t timestamp = (uint32_t) RF_time;   // incremented in RF.cpp 300 ms after PPS
+    uint32_t id        = this_aircraft->addr;
+    uint8_t acft_type  = this_aircraft->aircraft_type > AIRCRAFT_TYPE_STATIC ?
+                         AIRCRAFT_TYPE_UNKNOWN : this_aircraft->aircraft_type;
 
-    // once in a while transmit a text message instead of position
-    static uint32_t last_pflam_tx = 0;
-    if (timestamp >= last_pflam_tx + 37) {
-        if (pflam_encode(pkt)) {
-            last_pflam_tx = timestamp;
-            return (sizeof(latest_packet_t));
-        }
-    }
+    int32_t lat        = (int32_t) (this_aircraft->latitude  * 1e7);
+    int32_t lon        = (int32_t) (this_aircraft->longitude * 1e7);
+    int16_t alt = (int16_t) (this_aircraft->altitude  + this_aircraft->geoid_separation);
+    uint32_t timestamp = (uint32_t) this_aircraft->timestamp;
 
-#if 0
-    uint32_t now_ms = millis();
-    if (ref_time_ms > 0 && now_ms >= ref_time_ms + 1000) {
-      OurTime += 1;
-      ref_time_ms += 1000;
-    }
-    uint32_t timestamp = (uint32_t) OurTime;
-    if (now_ms < ref_time_ms + 300)
-        --timestamp;
-    if (timestamp != (uint32_t) RF_time) {
-Serial.printf("RF_time=%d but should be %d\r\n", (uint32_t) RF_time, timestamp);
-        return 0;
-    }
+    float course       = this_aircraft->course;
+    float speedf       = this_aircraft->speed * _GPS_MPS_PER_KNOT; /* m/s */
+    float vsf          = this_aircraft->vs / (_GPS_FEET_PER_METER * 60.0); /* m/s */
+
+    pkt->addr          = id & 0x00FFFFFF;
+    pkt->type          = 2; /* Air V7 position */
+
+#if !defined(SOFTRF_ADDRESS)
+    pkt->addr_type     = ADDR_TYPE_FLARM; /* ADDR_TYPE_ANONYMOUS */
+#else
+    pkt->addr_type     = (pkt->addr == SOFTRF_ADDRESS ?
+                          ADDR_TYPE_ICAO : ADDR_TYPE_FLARM); /* ADDR_TYPE_ANONYMOUS */
 #endif
 
-    pkt->timebits = (timestamp & 0x0F);
+    pkt->stealth       = this_aircraft->stealth;
+    pkt->no_track      = this_aircraft->no_track;
 
-    pkt->msg_type = 2;
+    pkt->tstamp        = timestamp & 0xF;
+    pkt->aircraft_type = acft_type;
 
-    pkt->stealth = aircraft->stealth;
-    pkt->no_track = aircraft->no_track;
+    alt += 1000;
+    if (alt < 0) { alt = 0; }
+    pkt->alt           = enscale_unsigned(alt, 12, 1); /* 0 ... 12286 */
 
-    uint8_t aircraft_type = aircraft->aircraft_type;
-    if (aircraft == &ThisAircraft) {                    // not relaying some other aircraft
-      if (ground_status >= GROUND_STATUS_NEED_MED || ground_status == GROUND_STATUS_NEED_RIDE) {
-          aircraft_type = AIRCRAFT_TYPE_UNKNOWN;        // mark this aircraft as landed-out
-          if (test_mode)
-              pkt->addr_type |= 4;   // >>> as if relayed - for testing how FLARM reacts
-      }
-    } else {    // relaying some other aircraft
-      if (aircraft_type == AIRCRAFT_TYPE_UNKNOWN && aircraft->airborne == 0) {
-           // relaying a landed-out SoftRF device
-           if (settings->relay > RELAY_ONLY + 2)         // testing with relay,6
-               aircraft_type = AIRCRAFT_TYPE_GLIDER;     // maybe more FLARM-compatible
-      }
-      if (aircraft->tx_type < TX_TYPE_FLARM
-              && settings->relay == RELAY_ALL) {         // if relaying ADS-B
-          pkt->no_track = 1;                             // then hide from OGN
-      }
-    }
-    if (aircraft_type == AIRCRAFT_TYPE_WINCH) {
-        aircraft_type = AIRCRAFT_TYPE_STATIC;
-        pkt->airborne = 2;
-    } else if (aircraft->airborne == 0) {
-        pkt->airborne = 1;
-    } else if (aircraft->circling != 0 && fabs(aircraft->turnrate) > 6.0) {
-        pkt->airborne = 3;
-    } else {
-        pkt->airborne = 2;
-    }
-    if (do_alarm_demo)
-        pkt->airborne = 2;
-    pkt->aircraft_type = aircraft_type;
+    pkt->lat = ((lat / 52) + (lat & 0x40 /* TBD */ ? (lat < 0 ? -1 : 1) : 0)) & 0xFFFFF;
 
-    float lat = aircraft->latitude;
-    float lon = aircraft->longitude;
+    int ilat           = (int)fabs(this_aircraft->latitude);
+    if (ilat > 89) { ilat = 89; }
+    int32_t lon_div    = (ilat < 14) ? 52 : lon_div_table[ilat-14];
 
-    if (lat < 0.0)
-        pkt->lat = (uint32_t) (-(((int32_t) (-lat * 1e7f) + 26) / 52)) & 0x0FFFFF;
-    else
-        pkt->lat = (((uint32_t) (lat * 1e7f) + 26) / 52) & 0x0FFFFF;
-    int d = londiv((int)fabs(lat));
-    if (lon < 0.0)
-        pkt->lon = (uint32_t) (-(((int32_t) (-lon * 1e7f) + (d>>1)) / d)) & 0x0FFFFF;
-    else
-        pkt->lon = (((uint32_t) (lon * 1e7f) + (d>>1)) / d) & 0x0FFFFF;
+    pkt->lon           = (lon / lon_div) & 0xFFFFF;
 
-    int32_t alt = (int32_t) aircraft->altitude;    // was   + ThisAircraft.geoid_separation
-    pkt->alt = enscale(alt+1000,12,1,0);  // 13 bits total, unsigned (with offset)
+    pkt->turn          = 0; /* TBD */
 
-    int32_t turnrate = (int32_t) (20.0 * aircraft->turnrate);
-    pkt->turnrate = enscale(turnrate,6,2,1);  // 9 bits total
+    uint16_t speed10   = (uint16_t) roundf(speedf * 10.0f);
+    pkt->hs            = enscale_unsigned(speed10, 8, 2); /* 0 ... 3832 */
 
-    int32_t speed10 = (int32_t) (aircraft->speed * (10.0 * _GPS_MPS_PER_KNOT));
-    pkt->speed = enscale(speed10,8,2,0);  // 10 bits total (unsigned)
+    int16_t vs10       = (int16_t) roundf(vsf * 10.0f);
+    pkt->vs = this_aircraft->stealth ? 0 : enscale_signed(vs10, 6, 2); /* 0 ... 952 */
 
-    int32_t icourse = (int32_t) aircraft->course;
-    if (icourse <   0)  icourse += 360;
-    if (icourse > 360)  icourse -= 360;
-    pkt->course = (icourse << 1) & 0x03FF;  // 10 bits total (unsigned, not scaled)
+    pkt->course        = (int) (course * 2);
+    pkt->airborne      = ((int) speedf) >= pgm_read_byte(&legacy_GS_threshold[acft_type]) ? 2 : 1;
 
-    int32_t vs10 = (int32_t) (aircraft->vs * (10.0 / (_GPS_FEET_PER_METER * 60.0)));
-    pkt->vs = enscale(vs10,6,2,1);  // 9 bits total
+/*
+ * TODO
+ * Volunteer contributors are welcome:
+ * https://pastebin.com/YB1ppAbt
+ */
+    pkt->hp            = 0x1d; /* 10 m */
+    pkt->vp            = 0x11; /* 20 m */
 
-    // need to fake something in the gps fields
-    //pkt->gpsA = enscale(10*aircraft->gpsA,3,3,0);
-    //pkt->gpsB = enscale(((aircraft->gpsB) << 2),2,3,0);
-    pkt->gpsA = 0b010010;   // 3
-    pkt->gpsB = 0b01010;   // 5
-    pkt->unk8 = 11;  // fake
+    pkt->urgency       = 0;
+    pkt->address_ext   = 0;
+    pkt->msg_type_ext  = 0;
+    pkt->ver           = 3;
+    pkt->ver_max       = 3;
+    pkt->qsec          = 0;
+    pkt->acc_vel       = 0;
+    pkt->sil           = 0;
+    pkt->sda           = 0;
+    pkt->nic           = 0;
 
-    pkt->needs3 = 3;
-    pkt->has3 = 3;
-    pkt->b1 = 0;
-    pkt->b2 = 0;
-    pkt->b3 = 0;
-    pkt->c1 = 0;
-    pkt->c2 = 0;
-    pkt->lastbyte = 0;
-    pkt->_unk1 = 0;
+    key_v7[0]          = wpkt[0];
+    key_v7[1]          = wpkt[1];
+    key_v7[2]          = timestamp >> 4;
+    key_v7[3]          = LEGACY_KEY4;
 
-#if 0
-    if (settings->nmea_d || settings->nmea2_d) {
-      if (settings->debug_flags & DEBUG_LEGACY) {
-        if (settings->debug_flags & DEBUG_DEEPER) {
-          /* output the un-ecrypted packet as a whole, in hex */
-          snprintf_P(NMEABuffer, sizeof(NMEABuffer),
-            PSTR("$PSRRB,%ld,%06X,%s\r\n"),
-            timestamp, aircraft->addr,
-            bytes2Hex((byte *)pkt_buffer, sizeof (latest_packet_t)));
-          NMEAOutD();
-        }
-      }
-    }
-#endif
+    make_v7_key(key_v7);
 
-    /* encrypt packet */
-    uint32_t *wp = (uint32_t *) pkt_buffer;
-    scramble(wp, timestamp);
-    btea2(wp, true);
+    wpkt[2] ^= key_v7[0];
+    wpkt[3] ^= key_v7[1];
+    wpkt[4] ^= key_v7[2];
+    wpkt[5] ^= key_v7[3];
 
-#if 0
-    if (settings->nmea_d || settings->nmea2_d) {
-      if (settings->debug_flags & DEBUG_LEGACY) {
-        /* output the encrypted packet as a whole, in hex */
-        snprintf_P(NMEABuffer, sizeof(NMEABuffer),
-          PSTR("$PSRRR,%ld,%06X,%s\r\n"),
-          timestamp, aircraft->addr,
-          bytes2Hex((byte *)pkt_buffer, sizeof (latest_packet_t)));
-        NMEAOutD();
-      }
-    }
-#endif
+    btea(&wpkt[2], 4, xxtea_key);
 
-    return (sizeof(latest_packet_t));
+    return (sizeof(legacy_v7_packet_t));
 }
 
-size_t legacy_encode(void *pkt_buffer, container_t *aircraft)
-{
-    legacy_packet_t *pkt = (legacy_packet_t *) pkt_buffer;
-
-    pkt->addr = aircraft->addr;
-
-    bool relay = (aircraft != &ThisAircraft);  // aircraft is some other aircraft
-    bool relay_landed_out = (relay && aircraft->aircraft_type == AIRCRAFT_TYPE_UNKNOWN);
-
-    uint8_t addr_type;
-    if (relay) {
-        addr_type = aircraft->addr_type;
-        // relayed ADS-B will not be relayed again even without the mark
-        // but marking it for SoftRF reception will show callsign as ADS_xxxxxx
-        if (relay_landed_out) {
-            if (settings->relay < RELAY_ONLY + 2)
-                addr_type |= 4;                     // this marks it as a relayed packet
-        } else if (settings->relay < RELAY_ONLY) {
-             addr_type |= 4;
-        }
-        // for RELAY_ONLY don't mark, intended for reception by Classic FLARMs
-    } else {
-        addr_type = settings->id_method;
-        if (addr_type == ADDR_TYPE_FANET || addr_type == ADDR_TYPE_OVERRIDE)
-            addr_type = ADDR_TYPE_FLARM;
-        if (addr_type == ADDR_TYPE_FLARM && settings->rf_protocol == RF_PROTOCOL_OGNTP)
-            addr_type = ADDR_TYPE_OGN;  // since main protocol is OGNTP & using device ID
-    }
-    pkt->addr_type = addr_type;      // ICAO or FLARM (or random)
-
-    // relay in old protocol unless relaying landed-out traffic or in relay-only mode
-    // - IOW, relay ADS-B traffic in old protocol for relay-all (visible to SoftRF),
-    //   but in new protocol for relay-only (visible to Classic FLARM)
-    if (current_TX_protocol == RF_PROTOCOL_LATEST &&
-            (!relay || relay_landed_out || (settings->relay >= RELAY_ONLY)))
-        return latest_encode(pkt_buffer, aircraft);
-
-#if 0
-if (settings->nmea_d || settings->nmea2_d) {
-if (relay)
-Serial.println("relaying in old FLARM protocol");
-else if (settings->rf_protocol != RF_PROTOCOL_LEGACY)
-Serial.println("encoding old FLARM protocol!?");
-}
-#endif
-
-    int ndx;
-    uint8_t pkt_parity;
-    uint32_t key[4];
-
-    float lat = aircraft->latitude;
-    float lon = aircraft->longitude;
-    int16_t alt = (int16_t) aircraft->altitude;    // was   + ThisAircraft.geoid_separation
-
-    float course = aircraft->course;
-    float speedf = aircraft->speed * _GPS_MPS_PER_KNOT; /* m/s */
-    float vsf = aircraft->vs * (1.0 / (_GPS_FEET_PER_METER * 60.0)); /* m/s */
-
-    uint16_t speed4 = (uint16_t) roundf(speedf * 4.0f);
-    uint8_t smult;
-    if        (speed4 & 0x200) {
-      smult = 3;
-    } else if (speed4 & 0x100) {
-      smult = 2;
-    } else if (speed4 & 0x080) {
-      smult = 1;
-    } else {
-      smult = 0;
-    }
-    pkt->smult = smult;
-
-      /* Compute NS & EW speed components for future time points. */
-      if (relay)
-          project_that(aircraft);
-      else
-          project_this(aircraft);       /* which also calls airborne() */
-      if (do_alarm_demo)
-          pkt->airborne = 1;
-      else
-          pkt->airborne = aircraft->airborne;
-      int16_t vs10;
-      if (aircraft->airborne) {
-         for (int i=0; i<4; i++) {
-             pkt->ns[i] = (int8_t) (aircraft->fla_ns[i] >> smult);
-             pkt->ew[i] = (int8_t) (aircraft->fla_ew[i] >> smult);
-             // quarter-meters per sec if smult==0
-         }
-         vs10 = (int16_t) roundf(vsf * 10.0f);
-      } else {
-         // >>> trying to avoid FLARM warnings about parked SoftRF devices
-         for (int i=0; i<4; i++) {
-             pkt->ns[i] = 0;
-             pkt->ew[i] = 0;
-         }
-         vs10 = 0;
-      }
-
-/*  pkt->vs = aircraft->stealth ? 0 : vs10 >> pkt->smult; */
-/*  - that degrades collision avoidance - should only mask vs in NMEA */
-    pkt->vs = vs10 >> smult;
-
-    pkt->stealth = aircraft->stealth;
-
-    if (relay && aircraft->tx_type < TX_TYPE_FLARM   // if relaying ADS-B
-            && settings->relay == RELAY_ALL)
-        pkt->no_track = 1;                           // then hide from OGN
-    else
-        pkt->no_track = aircraft->no_track;
-
-    uint8_t aircraft_type = aircraft->aircraft_type;
-    if (ground_status >= GROUND_STATUS_NEED_MED || ground_status == GROUND_STATUS_NEED_RIDE)
-        aircraft_type = AIRCRAFT_TYPE_UNKNOWN;    // marking ourself as landed-out
-        // pkt->_unk1 = 1;
-    //else if (relay_landed_out)
-        //aircraft_type = AIRCRAFT_TYPE_GLIDER;     // assumption
-    else if (aircraft_type == AIRCRAFT_TYPE_WINCH) {
-        aircraft_type = AIRCRAFT_TYPE_STATIC;
-        pkt->airborne = 1;
-    }
-    pkt->aircraft_type = aircraft_type;
-
-    pkt->gps = 323;
-
-    /* project position 2 seconds into future, as it seems that FLARM does that */
-    if (aircraft_type != AIRCRAFT_TYPE_STATIC) {
-        course += aircraft->turnrate;     // average course over the next 2 seconds
-        float offset = speedf * (2.0 / 111300.0);   // degslat/sec * 2 sec = degs moved
-        lat += (offset * cos(D2R * course));
-        lon += (offset * sin(D2R * course) * InvCosLat());
-    }
-
-    // this section revised by MB on 220526
-    if (lat < 0.0)
-        pkt->lat = (uint32_t) (-(((int32_t) (-lat * 1e7f) + 0x40) >> 7)) & 0x07FFFF;
-    else
-        pkt->lat = (((uint32_t) (lat * 1e7f) + 0x40) >> 7) & 0x07FFFF;
-    if (lon < 0.0)
-        pkt->lon = (uint32_t) (-(((int32_t) (-lon * 1e7f) + 0x40) >> 7)) & 0x0FFFFF;
-    else
-        pkt->lon = (((uint32_t) (lon * 1e7f) + 0x40) >> 7) & 0x0FFFFF;
-
-    if (alt < 0) {
-        alt = 0;    // cannot be negative
-    } else {
-      if (alt >= (1<<13))
-          alt = (1<<13)-1; // clamp to Max
-    }
-    pkt->alt = alt;
-
-    // assume unk2 signals established circling
-    if (aircraft->circling > 0)
-        pkt->_unk2 = 0;
-    else if (aircraft->circling < 0)
-        pkt->_unk2 = 3;
-    else
-        pkt->_unk2 = 1;
-
-    pkt->msg_type = 0;
-    pkt->_unk1 = 0;
-    pkt->_unk3 = 0;
-//    pkt->_unk4 = 0;
-
-//    if (relay
-//    &&  (aircraft->protocol==RF_PROTOCOL_ADSB_1090 || aircraft->protocol==RF_PROTOCOL_GDL90)) {
-//        pkt->no_track = 1;   // so that OGN ground stations will not report it
-//    }
-
-    pkt->parity = 0;
-    for (ndx = 0; ndx < sizeof (legacy_packet_t); ndx++) {
-      pkt_parity += parity(*(((unsigned char *) pkt) + ndx));
-    }
-
-    //pkt->parity = (pkt_parity % 2);
-    pkt->parity = (pkt_parity & 0x01);
-
-    /* encrypt packet */
-
-    //uint32_t timestamp = (uint32_t) aircraft->timestamp;
-    uint32_t timestamp = (uint32_t) RF_time;   // incremented in RF.cpp 300 ms after PPS
-    make_key(key, timestamp , (pkt->addr << 8) & 0xffffff);
-    uint32_t *wp = (uint32_t *) pkt_buffer;
-    btea(wp+1, 5, key);
-
-    return (sizeof(legacy_packet_t));
-}
+#endif /* EXCLUDE_AIR7 */

@@ -1,6 +1,6 @@
 /*
  * OLEDHelper.h
- * Copyright (C) 2019-2022 Linar Yusupov
+ * Copyright (C) 2019-2026 Linar Yusupov
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -19,30 +19,38 @@
 #ifndef OLEDHELPER_H
 #define OLEDHELPER_H
 
+#if defined(USE_OLED)
 #include <U8x8lib.h>
-extern U8X8 *u8x8;
+#endif /* USE_OLED */
 
-#define SSD1306_OLED_I2C_ADDR   0x3C
-#define SH1106_OLED_I2C_ADDR    0x3C /* 0x3D */
+#define SSD1306_OLED_I2C_ADDR       0x3C
+#define SH1106_OLED_I2C_ADDR        0x3C
+#define SH1106_OLED_I2C_ADDR_ALT    0x3D
 
-#define isTimeToOLED()          (millis() - OLEDTimeMarker > 500)
+#define isTimeToOLED()              (millis() - OLEDTimeMarker > 500)
 
-//byte OLED_setup(void);
+byte OLED_setup(void);
 void OLED_loop(void);
 void OLED_fini(int);
 void OLED_info1(void);
 void OLED_info2(void);
 void OLED_info3(int, char *, char *, char *);
 void OLED_Next_Page(void);
-void OLED_msg(const char *msg1, const char *msg2);
-void OLED_no_msg(void);
+void OLED_Up(void);
+
+#if defined(USE_OLED)
+extern U8X8    *u8x8;
+#endif /* USE_OLED */
+
+extern uint8_t OLED_flip;
+extern bool    OLED_display_titles;
+extern bool    OLED_busy;
 
 extern const char *ISO3166_CC[];
 extern const char SoftRF_text1[];
 extern const char SoftRF_text2[];
 extern const char SoftRF_text3[];
-extern const char DFLT_text[];
-extern const char USER_text[];
+extern const char SoftRF_text4[];
 extern const char ID_text[];
 extern const char PROTOCOL_text[];
 extern const char RX_text[];

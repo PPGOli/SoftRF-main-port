@@ -166,6 +166,24 @@ uint16_t adc2_read_voltage() {
   ESP_LOGD(TAG, "Raw: %d / Voltage: %dmV", adc2_reading, voltage);
   return voltage;
 }
+
+// NCP18XH103F03RB: https://item.szlcsc.com/14214.html
+#define SERIES_RESISTOR 10000  // Series resistance value (10k?)
+#define B_COEFFICIENT   3950   // B value, set according to the NTC specification
+#define ROOM_TEMP       298.15 // 25°C absolute temperature (K)
+#define ROOM_TEMP_RESISTANCE 10000 // Resistance of NTC at 25°C (10k?)
+
+float getTempForNTC(int pin)
+{
+  float voltage    = analogReadMilliVolts(pin) / 1000.0;
+  // Calculate the resistance of NTC
+  float resistance = SERIES_RESISTOR * ((3.3 / voltage) - 1);
+
+  // Calculate temperature using the Steinhart-Hart equation
+  float temperature = (1.0 / (log(resistance / ROOM_TEMP_RESISTANCE) / B_COEFFICIENT + 1.0 / ROOM_TEMP)) - 273.15;
+
+  return temperature;
+}
 #endif /* CONFIG_IDF_TARGET_ESP32S3 */
 
 #else
@@ -191,6 +209,30 @@ uint16_t adc1_read_voltage() {
 
   return (uint16_t) adc_reading;
 }
+
+#if defined(CONFIG_IDF_TARGET_ESP32S3)
+static uint32_t prev_adc2_reading = 0;
+
+uint16_t adc2_read_voltage() {
+  // multisample ADC
+  uint32_t adc_reading = 0;
+
+  for (int i = 0; i < NO_OF_SAMPLES; i++) {
+    uint32_t mV = analogReadMilliVolts(adc_pin);
+    if (mV == 0) { /* assume ESP_ERR_TIMEOUT when Wi-Fi is active */
+      adc_reading += prev_adc2_reading;
+    } else {
+      adc_reading += mV;
+      prev_adc2_reading = mV;
+    }
+    yield();
+  }
+
+  adc_reading /= NO_OF_SAMPLES;
+
+  return (uint16_t) adc_reading;
+}
+#endif /* CONFIG_IDF_TARGET_ESP32S3 */
 
 #endif /* ESP_IDF_VERSION_MAJOR */
 #endif /* ESP32 */

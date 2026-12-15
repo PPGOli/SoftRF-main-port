@@ -1,6 +1,6 @@
 /*
  * BluetoothHelper.h
- * Copyright (C) 2018-2021 Linar Yusupov
+ * Copyright (C) 2018-2026 Linar Yusupov
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -19,29 +19,24 @@
 #ifndef BLUETOOTHHELPER_H
 #define BLUETOOTHHELPER_H
 
-#include <stddef.h>
-
-typedef struct Bluetooth_ops_struct {
-  const char name[16];
-  void (*setup)();
-  void (*loop)();
-  int (*available)(void);
-  int (*read)(void);
-  size_t (*write)(const uint8_t *buffer, size_t size);
-} Bluetooth_ops_t;
-
 enum
 {
-	BLUETOOTH_OFF,
+	BLUETOOTH_NONE,
 	BLUETOOTH_SPP,
 	BLUETOOTH_LE_HM10_SERIAL,
 	BLUETOOTH_A2DP_SOURCE
 };
 
 #if defined(ESP32)
+#include "sdkconfig.h"
+#endif
 
-#define SERVICE_UUID        "0000ffe0-0000-1000-8000-00805f9b34fb"
-#define CHARACTERISTIC_UUID "0000ffe1-0000-1000-8000-00805f9b34fb"
+#if defined(ESP32) && !defined(CONFIG_IDF_TARGET_ESP32S2)
+
+#define SERVICE_UUID16            ((uint16_t) 0xFFE0)
+#define CHARACTERISTIC_UUID16     ((uint16_t) 0xFFE1)
+#define SERVICE_UUID128           "0000ffe0-0000-1000-8000-00805f9b34fb"
+#define CHARACTERISTIC_UUID128    "0000ffe1-0000-1000-8000-00805f9b34fb"
 
 /* (FLAA x MAX_TRACKING_OBJECTS + GNGGA + GNRMC + FLAU) x 80 symbols */
 #define BLE_FIFO_TX_SIZE          1024
@@ -49,7 +44,7 @@ enum
 
 #define BLE_MAX_WRITE_CHUNK_SIZE  20
 
-extern Bluetooth_ops_t ESP32_Bluetooth_ops;
+extern IODev_ops_t ESP32_Bluetooth_ops;
 
 #if defined(ENABLE_BT_VOICE)
 
@@ -103,6 +98,19 @@ void bt_app_task_shut_down(void);
 
 #endif /* ENABLE_BT_VOICE */
 
-#endif /* ESP32 */
+#elif defined(ARDUINO_ARCH_RP2040) && defined(ARDUINO_RASPBERRY_PI_PICO_W)
+
+#define UART_SERVICE_UUID         "0000ffe0-0000-1000-8000-00805f9b34fb"
+#define UART_CHARACTERISTIC_UUID  "0000ffe1-0000-1000-8000-00805f9b34fb"
+
+/* (FLAA x MAX_TRACKING_OBJECTS + GNGGA + GNRMC + FLAU) x 80 symbols */
+#define BLE_FIFO_TX_SIZE          1024
+#define BLE_FIFO_RX_SIZE          256
+
+#define BLE_MAX_WRITE_CHUNK_SIZE  20
+
+extern IODev_ops_t CYW43_Bluetooth_ops;
+
+#endif /* ESP32 or ARDUINO_ARCH_RP2040 */
 
 #endif /* BLUETOOTHHELPER_H */

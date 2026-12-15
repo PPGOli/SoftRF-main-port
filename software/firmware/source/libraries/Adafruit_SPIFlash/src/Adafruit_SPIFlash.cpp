@@ -155,3 +155,28 @@ bool Adafruit_SPIFlash::writeSectors(uint32_t block, const uint8_t *src,
                              LOGICAL_BLOCK_SIZE * nb) > 0;
   }
 }
+
+bool Adafruit_SPIFlash::readSectors(uint32_t block, uint32_t offset,
+                                    uint8_t *dst, size_t nb) {
+  SPIFLASH_LOG(block, nb);
+
+  if (_cache) {
+    return _cache->read(this, block * LOGICAL_BLOCK_SIZE + offset, dst,
+                        LOGICAL_BLOCK_SIZE * nb);
+  } else {
+    return this->readBuffer(block * LOGICAL_BLOCK_SIZE + offset, dst,
+                            LOGICAL_BLOCK_SIZE * nb) > 0;
+  }
+}
+
+bool Adafruit_SPIFlash::writeSectors(uint32_t block, uint32_t offset,
+                                     const uint8_t *src, size_t nb) {
+  SPIFLASH_LOG(block, nb);
+  if (_cache) {
+    return _cache->write(this, block * LOGICAL_BLOCK_SIZE + offset, src,
+                         LOGICAL_BLOCK_SIZE * nb);
+  } else {
+    return this->writeBuffer(block * LOGICAL_BLOCK_SIZE + offset, src,
+                             LOGICAL_BLOCK_SIZE * nb) > 0;
+  }
+}

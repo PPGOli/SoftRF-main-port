@@ -50,7 +50,6 @@ enum {
   SFLASH_CMD_WRITE_ENABLE = 0x06,
   SFLASH_CMD_WRITE_DISABLE = 0x04,
 
-  SFLASH_CMD_ERASE_PAGE = 0x81,
   SFLASH_CMD_ERASE_SECTOR = 0x20,
   SFLASH_CMD_ERASE_BLOCK = 0xD8,
   SFLASH_CMD_ERASE_CHIP = 0xC7,
@@ -101,7 +100,7 @@ public:
 
   /// Erase external flash by address
   /// @param command  can be sector erase (0x20) or block erase 0xD8
-  /// @param address  address to be erased
+  /// @param address  adddress to be erased
   /// @return true if success
   virtual bool eraseCommand(uint8_t command, uint32_t address) = 0;
 

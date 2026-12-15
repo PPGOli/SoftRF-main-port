@@ -1,6 +1,6 @@
 /*
  * TFTHelper.h
- * Copyright (C) 2019-2021 Linar Yusupov
+ * Copyright (C) 2019-2026 Linar Yusupov
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -19,7 +19,6 @@
 #ifndef TFTHELPER_H
 #define TFTHELPER_H
 
-#include <TFT_eSPI.h>
 #include <FT5206.h>
 
 #define TFT_EXPIRATION_TIME     5 /* seconds */
@@ -59,6 +58,8 @@ void TFT_fini(const char *);
 void TFT_Up();
 void TFT_Down();
 void TFT_Message(const char *, const char *);
+void TFT_Mode_Cycle();
+void TFT_info1();
 
 void TFT_status_setup();
 void TFT_status_loop();
@@ -80,8 +81,13 @@ void TFT_time_loop();
 void TFT_time_next();
 void TFT_time_prev();
 
-extern TFT_eSPI *tft;
-extern TFT_eSprite *sprite;
 extern bool TFT_vmode_updated;
 
+#include "SoCHelper.h"
+#if !defined(EXCLUDE_TFT)
+#include <TFT_eSPI.h>
+
+extern TFT_eSPI *tft;
+extern TFT_eSprite *sprite;
+#endif /* EXCLUDE_TFT */
 #endif /* TFTHELPER_H */

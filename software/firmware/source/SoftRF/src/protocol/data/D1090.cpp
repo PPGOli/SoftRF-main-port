@@ -1,6 +1,6 @@
 /*
  * D1090Helper.cpp
- * Copyright (C) 2016-2022 Linar Yusupov
+ * Copyright (C) 2016-2026 Linar Yusupov
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -16,31 +16,25 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
-#if !defined(EXCLUDE_D1090)
-
-#include <math.h>
-
 #include <adsb_encoder.h>
 #include <TimeLib.h>
+#include <protocol.h>
 
 #include "../../system/SoC.h"
-#include "../../system/Time.h"
-#include "NMEA.h"
 #include "D1090.h"
 #include "../../driver/GNSS.h"
-#include "../../driver/Bluetooth.h"
 #include "GDL90.h"
-#include "../../driver/Settings.h"
+#include "../../driver/EEPROM.h"
 #include "../../TrafficHelper.h"
 
-#define ADDR_TO_HEX_STR(s, c) (s += ((c) < 0x10 ? "0" : "") + String((c), HEX))
+#define ADDR_TO_HEX_STR(s, c) (s += String((c) < 0x10 ? "0" : "") + String((c), HEX))
 
-#define DF17_FRAME_TO_HEX_STR(s)                        \
-      ({                                                \
-        for (int i=0; i < sizeof(frame_data_t); i++) {  \
-          byte c = df17.msg[i];                         \
-          s += (c < 0x10 ? "0" : "") + String(c, HEX);  \
-        }                                               \
+#define DF17_FRAME_TO_HEX_STR(s)                             \
+      ({                                                     \
+        for (int i=0; i < sizeof(frame_data_t); i++) {       \
+          byte c = df17.msg[i];                              \
+          s += String(c < 0x10 ? "0" : "") + String(c, HEX); \
+        }                                                    \
       })
 
 #if defined(ENABLE_D1090_INPUT)
@@ -53,36 +47,30 @@ static void D1090_Out(byte *buf, size_t size)
 {
   switch(settings->d1090)
   {
-  case DEST_UART:
+  case D1090_UART:
     if (SoC->UART_ops) {
       SoC->UART_ops->write(buf, size);
     } else {
-      Serial.write(buf, size);
+      SerialOutput.write(buf, size);
     }
     break;
-    case DEST_UART2:
-#if defined(ESP32)
-      if (has_serial2)
-        Serial2.write(buf, size);
-#endif
-      break;
-  case DEST_USB:
-    if (SoC->USB_ops)
-      SoC->USB_ops->write(buf, size);
+  case D1090_USB:
+    {
+      if (SoC->USB_ops) {
+        SoC->USB_ops->write(buf, size);
+      }
+    }
     break;
-  case DEST_BLUETOOTH:
-    if (BTactive && SoC->Bluetooth_ops)
-      SoC->Bluetooth_ops->write(buf, size);
+  case D1090_BLUETOOTH:
+    {
+      if (SoC->Bluetooth_ops) {
+        SoC->Bluetooth_ops->write(buf, size);
+      }
+    }
     break;
-  case DEST_UDP:
-//  SoC->WiFi_transmit_UDP(D1090_DST_PORT, buf, size);   // need a designated port number
-    break;
-  case DEST_TCP:
-#if defined(NMEA_TCP_SERVICE)
-      WiFi_transmit_TCP((char*)buf, size);
-#endif
-    break;
-  case DEST_NONE:
+  case D1090_UDP:
+  case D1090_TCP:
+  case D1090_OFF:
   default:
     break;
   }
@@ -93,7 +81,7 @@ void D1090_Export()
   frame_data_t df17;
   float distance;
   String str;
-  time_t this_moment = OurTime;
+  time_t this_moment = now();
 
 #if defined(ENABLE_D1090_INPUT) || \
     defined(ENABLE_RTLSDR) || defined(ENABLE_HACKRF) || defined(ENABLE_MIRISDR)
@@ -113,72 +101,82 @@ void D1090_Export()
   interactiveRemoveStaleAircrafts(&state);
 #endif /* ENABLE_D1090_INPUT || ENABLE_RTLSDR || ENABLE_HACKRF || ENABLE_MIRISDR */
 
-  if (settings->d1090 != DEST_NONE && isValidFix()) {
+  if (settings->d1090 != D1090_OFF) {
     for (int i=0; i < MAX_TRACKING_OBJECTS; i++) {
-      if (Container[i].addr && (this_moment - Container[i].timestamp) <= settings->expire) {
-
-        distance = Container[i].distance;
-
-        if (distance < ALARM_ZONE_NONE) {
-
-          float altitude;
-          /* If the aircraft's data has standard pressure altitude - make use it */
-          if (Container[i].pressure_altitude != 0.0) {
-            altitude = Container[i].pressure_altitude;
-          } else if (ThisAircraft.pressure_altitude != 0.0) {
-            /* If this SoftRF unit is equiped with baro sensor - try to make an adjustment */
-            float altDiff = ThisAircraft.pressure_altitude - ThisAircraft.altitude;
-            altitude = Container[i].altitude + altDiff;
-          } else {
-            /* If no other choice - report GNSS altitude as pressure altitude */
-            altitude = Container[i].altitude;
-          }
-          altitude *= _GPS_FEET_PER_METER;
-
-          df17 = make_air_position_frame(11, Container[i].addr,
-            Container[i].latitude, Container[i].longitude,
-            altitude, CPR_EVEN, DF17);
-
-          str = "*";
-          DF17_FRAME_TO_HEX_STR(str);
-          str += ";\r\n*";
-
-          df17 = make_air_position_frame(11, Container[i].addr,
-            Container[i].latitude, Container[i].longitude,
-            altitude, CPR_ODD, DF17);
-
-          DF17_FRAME_TO_HEX_STR(str);
-          str += ";\r\n*";
-
-          String callsign = String(GDL90_CallSign_Prefix[Container[i].protocol]);
-        
-          ADDR_TO_HEX_STR(callsign, (Container[i].addr >> 16) & 0xFF);
-          ADDR_TO_HEX_STR(callsign, (Container[i].addr >>  8) & 0xFF);
-          ADDR_TO_HEX_STR(callsign, (Container[i].addr      ) & 0xFF);
-
-          callsign.toUpperCase();
-
-          df17 = make_aircraft_identification_frame(Container[i].addr,
-            (unsigned char*) callsign.c_str(),
-            Category_Set_D,
-            AT_TO_GDL90(Container[i].aircraft_type),
-            DF17);
-
-          DF17_FRAME_TO_HEX_STR(str);
-          str += ";\r\n*";
-
-          df17 = make_velocity_frame(Container[i].addr,
-            Container[i].speed * cos(D2R * Container[i].course),
-            Container[i].speed * sin(D2R * Container[i].course),
-            Container[i].vs,
-            DF17);
-
-          DF17_FRAME_TO_HEX_STR(str);
-          str.toUpperCase();
-          str += ";\r\n";
-
-          D1090_Out((byte *) str.c_str(), str.length());
+      if (Container[i].addr &&
+         (this_moment - Container[i].timestamp) <= EXPORT_EXPIRATION_TIME) {
+        float altitude;
+        /* If the aircraft's data has standard pressure altitude - make use it */
+        if (Container[i].pressure_altitude != 0.0) {
+          altitude = Container[i].pressure_altitude;
+        } else if (ThisAircraft.pressure_altitude != 0.0) {
+          /* If this SoftRF unit is equiped with baro sensor - try to make an adjustment */
+          float altDiff = ThisAircraft.pressure_altitude - ThisAircraft.altitude;
+          altitude = Container[i].altitude + altDiff;
+        } else {
+          /* If no other choice - report GNSS altitude as pressure altitude */
+          altitude = Container[i].altitude;
         }
+        altitude *= _GPS_FEET_PER_METER;
+
+        df17 = make_air_position_frame(11, Container[i].addr,
+          Container[i].latitude, Container[i].longitude,
+          altitude, CPR_EVEN, DF17);
+
+        str = "*";
+        DF17_FRAME_TO_HEX_STR(str);
+        str += ";\r\n*";
+
+        df17 = make_air_position_frame(11, Container[i].addr,
+          Container[i].latitude, Container[i].longitude,
+          altitude, CPR_ODD, DF17);
+
+        DF17_FRAME_TO_HEX_STR(str);
+        str += ";\r\n*";
+
+        /*
+         * When callsign is available - send it to a D1090 client.
+         * If it is not - generate a callsign substitute,
+         * based upon a protocol ID and the ICAO address
+         */
+        unsigned char *callsign;
+
+        if (strnlen((char *) Container[i].callsign, sizeof(Container[i].callsign)) > 0) {
+          callsign = Container[i].callsign;
+        } else {
+          String cs = String(GDL90_CallSign_Prefix[Container[i].protocol]);
+
+          ADDR_TO_HEX_STR(cs, (Container[i].addr >> 16) & 0xFF);
+          ADDR_TO_HEX_STR(cs, (Container[i].addr >>  8) & 0xFF);
+          ADDR_TO_HEX_STR(cs, (Container[i].addr      ) & 0xFF);
+
+          cs.toUpperCase();
+
+          callsign = (unsigned char *) cs.c_str();
+        }
+
+        df17 = make_aircraft_identification_frame(
+          Container[i].addr,
+          callsign,
+          Category_Set_D,
+          AT_TO_GDL90(Container[i].aircraft_type),
+          DF17);
+
+        DF17_FRAME_TO_HEX_STR(str);
+        str += ";\r\n*";
+
+        df17 = make_velocity_frame(
+          Container[i].addr,
+          Container[i].speed * cos(Container[i].course * PI / 180),
+          Container[i].speed * sin(Container[i].course * PI / 180),
+          Container[i].vs,
+          DF17);
+
+        DF17_FRAME_TO_HEX_STR(str);
+        str.toUpperCase();
+        str += ";\r\n";
+
+        D1090_Out((byte *) str.c_str(), str.length());
       }
     }
   }
@@ -239,5 +237,3 @@ void D1090_Import(uint8_t *msg)
 }
 
 #endif /* ENABLE_D1090_INPUT */
-
-#endif /* EXCLUDE_D1090 */

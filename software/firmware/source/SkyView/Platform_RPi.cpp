@@ -1,6 +1,6 @@
 /*
  * Platform_RPi.cpp
- * Copyright (C) 2019-2021 Linar Yusupov
+ * Copyright (C) 2019-2026 Linar Yusupov
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -59,8 +59,11 @@ TTYSerial SerialInput("/dev/ttyACM0");
 static const uint8_t SS    = 8; // pin 24
 
 /* Waveshare Pi HAT 2.7" */
-GxEPD2_BW<GxEPD2_270, GxEPD2_270::HEIGHT> epd_waveshare(GxEPD2_270(/*CS=*/ SS,
+GxEPD2_BW<GxEPD2_270, GxEPD2_270::HEIGHT> epd_waveshare_W3(GxEPD2_270(/*CS=*/ SS,
                                        /*DC=*/ 25, /*RST=*/ 17, /*BUSY=*/ 24));
+GxEPD2_BW<GxEPD2_270_T91, GxEPD2_270_T91::HEIGHT> epd_waveshare_T91(GxEPD2_270_T91(/*CS=*/ SS,
+                                       /*DC=*/ 25, /*RST=*/ 17, /*BUSY=*/ 24));
+
 
 Adafruit_SSD1306 odisplay(SCREEN_WIDTH, SCREEN_HEIGHT,
   &SPI, /*DC=*/ 25, /*RST=*/ 17, /*CS=*/ SS);
@@ -85,8 +88,12 @@ u1_t radio_has_irq (void) {
     return 0;
 }
 
+#if defined(EXCLUDE_EEPROM)
 eeprom_t eeprom_block;
 settings_t *settings = &eeprom_block.field.settings;
+#else
+EEPROMClass EEPROM;
+#endif /* EXCLUDE_EEPROM */
 
 char UDPpacketBuffer[UDP_PACKET_BUFSIZE]; // buffer to hold incoming packets
 
@@ -97,11 +104,152 @@ hardware_info_t hw_info = {
   .display  = DISPLAY_NONE
 };
 
+bool screen_saver = false;
+
 static sqlite3 *fln_db;
 static sqlite3 *ogn_db;
 static sqlite3 *icao_db;
 
 std::string input_line;
+
+#if defined(USE_BRIDGE)
+#undef ARDUINO
+#include <Bridge.h>
+#include <BridgeServer.h>
+#include <BridgeClient.h>
+#include <BridgeUdp.h>
+#include <aWOT.h>
+#include "WebHelper.h"
+
+#include <netdb.h>
+
+BridgeServer WebServer(HTTP_SRV_PORT);
+Application WebApp;
+// BridgeUDP Uni_Udp;
+
+static IPAddress dest_IP;
+
+void index_page(Request &req, Response &res) {
+  char *content = Root_content();
+
+  if (content) {
+    res.set(F("Cache-Control"), F("no-cache, no-store, must-revalidate"));
+    res.set(F("Pragma"), F("no-cache"));
+    res.set(F("Expires"), F("-1"));
+    res.set("Content-Type", "text/html;");
+    res.write( (uint8_t *) content, strlen(content) );
+
+    free(content);
+  }
+}
+
+void settings_page(Request &req, Response &res) {
+  char *content = Settings_content();
+
+  if (content) {
+    res.set(F("Cache-Control"), F("no-cache, no-store, must-revalidate"));
+    res.set(F("Pragma"), F("no-cache"));
+    res.set(F("Expires"), F("-1"));
+    res.set("Content-Type", "text/html;");
+    res.write( (uint8_t *) content, strlen(content) );
+
+    free(content);
+  }
+}
+
+#define MAX_PARAM_LEN   (32 + 1)
+
+void input_page(Request &req, Response &res) {
+  char buf[MAX_PARAM_LEN];
+
+  if (req.query("adapter", buf, MAX_PARAM_LEN)) {
+    settings->adapter = atoi(buf);
+  }
+  if (req.query("connection", buf, MAX_PARAM_LEN)) {
+    settings->connection = atoi(buf);
+  }
+  if (req.query("protocol", buf, MAX_PARAM_LEN)) {
+    settings->protocol = atoi(buf);
+  }
+  if (req.query("baudrate", buf, MAX_PARAM_LEN)) {
+    settings->baudrate = atoi(buf);
+  }
+  if (req.query("server", buf, MAX_PARAM_LEN)) {
+    strncpy(settings->server, buf, sizeof(settings->server));
+  }
+  if (req.query("key", buf, MAX_PARAM_LEN)) {
+    strncpy(settings->key, buf, sizeof(settings->key));
+  }
+  if (req.query("units", buf, MAX_PARAM_LEN)) {
+    settings->units = atoi(buf);
+  }
+  if (req.query("rotation", buf, MAX_PARAM_LEN)) {
+    settings->rotate = atoi(buf);
+  }
+  if (req.query("vmode", buf, MAX_PARAM_LEN)) {
+    settings->vmode = atoi(buf);
+  }
+  if (req.query("orientation", buf, MAX_PARAM_LEN)) {
+    settings->orientation = atoi(buf);
+  }
+  if (req.query("zoom", buf, MAX_PARAM_LEN)) {
+    settings->zoom = atoi(buf);
+  }
+  if (req.query("adb", buf, MAX_PARAM_LEN)) {
+    settings->adb = atoi(buf);
+  }
+  if (req.query("idpref", buf, MAX_PARAM_LEN)) {
+    settings->idpref = atoi(buf);
+  }
+  if (req.query("voice", buf, MAX_PARAM_LEN)) {
+    settings->voice = atoi(buf);
+  }
+  if (req.query("aghost", buf, MAX_PARAM_LEN)) {
+    settings->aghost = atoi(buf);
+  }
+  if (req.query("filter", buf, MAX_PARAM_LEN)) {
+    settings->filter = atoi(buf);
+  }
+  if (req.query("power_save", buf, MAX_PARAM_LEN)) {
+    settings->power_save = atoi(buf);
+  }
+  if (req.query("team", buf, MAX_PARAM_LEN)) {
+    settings->team = strtoul(buf, NULL, 16);
+  }
+
+  char *content = Input_content();
+
+  if (content) {
+    res.set(F("Cache-Control"), F("no-cache, no-store, must-revalidate"));
+    res.set(F("Pragma"), F("no-cache"));
+    res.set(F("Expires"), F("-1"));
+    res.set("Content-Type", "text/html;");
+    res.write( (uint8_t *) content, strlen(content) );
+
+    delay(1000);
+    free(content);
+
+#if !defined(EXCLUDE_EEPROM)
+    EEPROM_store();
+#endif /* EXCLUDE_EEPROM */
+
+    WebServer.end();
+
+    delay(1000);
+    SoC->reset();
+  }
+}
+
+void about_page(Request &req, Response &res) {
+  res.set("Content-Type", "text/html;");
+  res.print(about_html);
+}
+
+void notFound(Request &req, Response &res) {
+  res.set("Content-Type", "application/json");
+  res.print("{\"error\":\"This is not the page you are looking for.\"}");
+}
+#endif /* USE_BRIDGE */
 
 //-------------------------------------------------------------------------
 //
@@ -181,9 +329,14 @@ void RPi_SerialNumber(void)
 
 static void RPi_setup()
 {
+#if defined(EXCLUDE_EEPROM)
+#if defined(USE_GDEY027T91)
+  eeprom_block.field.settings.adapter         = ADAPTER_WAVESHARE_PI_HAT_2_7_V2;
+#else
   eeprom_block.field.settings.adapter         = ADAPTER_WAVESHARE_PI_HAT_2_7;
+#endif /* USE_GDEY027T91 */
 
-  eeprom_block.field.settings.connection      = CON_SERIAL;
+  eeprom_block.field.settings.connection      = CON_SERIAL_MAIN;
   eeprom_block.field.settings.baudrate        = B38400;
   eeprom_block.field.settings.protocol        = PROTOCOL_NMEA;
   eeprom_block.field.settings.orientation     = DIRECTION_NORTH_UP;
@@ -196,14 +349,32 @@ static void RPi_setup()
   eeprom_block.field.settings.zoom            = ZOOM_MEDIUM;
   eeprom_block.field.settings.adb             = DB_AUTO;
   eeprom_block.field.settings.idpref          = ID_REG;
-  eeprom_block.field.settings.voice           = VOICE_ADVISE;
+  eeprom_block.field.settings.voice           = VOICE_1;
   eeprom_block.field.settings.aghost          = ANTI_GHOSTING_OFF;
 
   eeprom_block.field.settings.filter          = TRAFFIC_FILTER_OFF;
   eeprom_block.field.settings.power_save      = POWER_SAVE_NONE;
   eeprom_block.field.settings.team            = 0;
+#endif /* EXCLUDE_EEPROM */
 
   RPi_SerialNumber();
+}
+
+static void RPi_post_init()
+{
+
+}
+
+static void RPi_loop()
+{
+#if defined(USE_BRIDGE)
+  BridgeClient client = WebServer.available();
+
+  if (client.connected()) {
+    WebApp.process(&client);
+    client.stop();
+  }
+#endif /* USE_BRIDGE */
 }
 
 static void RPi_fini()
@@ -212,9 +383,37 @@ static void RPi_fini()
   exit(EXIT_SUCCESS);
 }
 
+static void RPi_reset()
+{
+
+}
+
 static uint32_t RPi_getChipId()
 {
   return SerialNumber ? SerialNumber : gethostid();
+}
+
+static uint32_t RPi_getFreeHeap()
+{
+  return 0; /* TBD */
+}
+
+static bool RPi_EEPROM_begin(size_t size)
+{
+#if !defined(EXCLUDE_EEPROM)
+  if (size > EEPROM.length()) {
+    return false;
+  }
+
+  EEPROM.begin();
+#endif /* EXCLUDE_EEPROM */
+
+  return true;
+}
+
+static void RPi_EEPROM_extension(int cmd)
+{
+  /* TBD */
 }
 
 static void RPi_swSer_begin(unsigned long baud)
@@ -232,22 +431,76 @@ static float RPi_Battery_voltage()
   return 0.0;  /* TBD */
 }
 
-static void RPi_EPD_setup()
+static byte RPi_Display_setup(bool splash_screen)
 {
-  display = &epd_waveshare;
+  switch (settings->adapter)
+  {
+  case ADAPTER_WAVESHARE_PI_HAT_2_7_V2:
+    display = &epd_waveshare_T91;
+    break;
+  case ADAPTER_WAVESHARE_PI_HAT_2_7:
+  default:
+    display = &epd_waveshare_W3;
+    break;
+  }
+#if defined(USE_BCMLIB)
+  display->epd2.selectSPI(SPI0, SPISettings(BCM2835_SPI_CLOCK_DIVIDER_64,
+                                            BCM2835_SPI_BIT_ORDER_MSBFIRST,
+                                            BCM2835_SPI_MODE0));
+#endif /* USE_BCMLIB */
+
+#if defined(USE_LGPIO)
+  display->epd2.selectSPI(SPI0, SPISettings(8000000, MSBFIRST, SPI_MODE0));
+#endif /* USE_LGPIO */
+
+  return EPD_setup(splash_screen);
 }
 
-static void RPi_EPD_fini()
+static void RPi_Display_loop()
 {
-
+  switch (hw_info.display)
+  {
+#if defined(USE_TFT)
+  case DISPLAY_TFT_7_0:
+    TFT_loop();
+    break;
+#endif /* USE_TFT */
+  case DISPLAY_EPD_2_7:
+    EPD_loop();
+    break;
+  case DISPLAY_OLED_2_4:
+    OLED_loop();
+    break;
+  case DISPLAY_NONE:
+  default:
+    break;
+  }
 }
 
-static bool RPi_EPD_is_ready()
+static void RPi_Display_fini(const char *msg, bool screen_saver)
+{
+  switch (hw_info.display)
+  {
+#if defined(USE_TFT)
+  case DISPLAY_TFT_7_0:
+    TFT_fini();
+    break;
+#endif /* USE_TFT */
+  case DISPLAY_EPD_2_7:
+    EPD_fini(msg, screen_saver);
+    break;
+  case DISPLAY_NONE:
+  default:
+    break;
+  }
+}
+
+static bool RPi_Display_is_ready()
 {
   return true;
 }
 
-static void RPi_EPD_update(int val)
+static void RPi_Display_update(int val)
 {
   EPD_Update_Sync(val);
 }
@@ -294,17 +547,14 @@ static bool RPi_DB_init()
   return true;
 }
 
-static int RPi_DB_query(uint8_t type, uint32_t id, char *buf, size_t size,
-                            char *buf2=NULL, size_t size2=0)
+static bool RPi_DB_query(uint8_t type, uint32_t id, char *buf, size_t size)
 {
   sqlite3_stmt *stmt;
   char *query = NULL;
   int error;
-  int rval = 0;
+  bool rval = false;
   const char *reg_key, *db_key;
   sqlite3 *db;
-
-  if (buf2)  buf2[0] = '\0';
 
   switch (type)
   {
@@ -363,13 +613,13 @@ static int RPi_DB_query(uint8_t type, uint32_t id, char *buf, size_t size,
   }
 
   if (db == NULL) {
-    return -1;
+    return false;
   }
 
   error = asprintf(&query, "select %s from %s where id = %d",reg_key, db_key, id);
 
   if (error == -1) {
-    return 0;
+    return false;
   }
 
   sqlite3_prepare_v2(db, query, strlen(query), &stmt, NULL);
@@ -387,7 +637,7 @@ static int RPi_DB_query(uint8_t type, uint32_t id, char *buf, size_t size,
         } else if (len == size) {
           buf[len-1] = 0;
         }
-        rval = 1;
+        rval = true;
       }
     }
   }
@@ -441,7 +691,7 @@ static void play_file(snd_pcm_t *pcm_handle, char *filename, short int* buf, snd
     sf_close(infile);
 }
 
-static void RPi_TTS(char *message, int voice)
+static void RPi_TTS(char *message)
 {
   snd_pcm_t *pcm_handle;
   snd_pcm_hw_params_t *params;
@@ -484,9 +734,9 @@ static void RPi_TTS(char *message, int voice)
     while (word != NULL)
     {
         strcpy(filename, WAV_FILE_PREFIX);
-        strcat(filename,  voice == VOICE_1 ? VOICE1_SUBDIR :
-                         (voice == VOICE_2 ? VOICE2_SUBDIR :
-                         (voice == VOICE_3 ? VOICE3_SUBDIR :
+        strcat(filename,  settings->voice == VOICE_1 ? VOICE1_SUBDIR :
+                         (settings->voice == VOICE_2 ? VOICE2_SUBDIR :
+                         (settings->voice == VOICE_3 ? VOICE3_SUBDIR :
                           "" )));
         strcat(filename, word);
         strcat(filename, WAV_FILE_SUFFIX);
@@ -553,7 +803,10 @@ void handleEvent(AceButton* button, uint8_t eventType,
 
 static void RPi_Button_setup()
 {
-  if (settings->adapter == ADAPTER_WAVESHARE_PI_HAT_2_7) {
+  if (settings->adapter == ADAPTER_WAVESHARE_PI_HAT_2_7 ||
+      settings->adapter == ADAPTER_WAVESHARE_PI_HAT_2_7_V2) {
+
+#if defined(USE_BCMLIB)
     // Sets the pins as input.
     bcm2835_gpio_fsel(SOC_GPIO_BUTTON_MODE,     BCM2835_GPIO_FSEL_INPT);
     bcm2835_gpio_fsel(SOC_GPIO_BUTTON_UP,       BCM2835_GPIO_FSEL_INPT);
@@ -565,6 +818,11 @@ static void RPi_Button_setup()
     bcm2835_gpio_set_pud(SOC_GPIO_BUTTON_UP,    BCM2835_GPIO_PUD_UP);
     bcm2835_gpio_set_pud(SOC_GPIO_BUTTON_DOWN,  BCM2835_GPIO_PUD_UP);
 //  bcm2835_gpio_set_pud(SOC_GPIO_BUTTON_4,     BCM2835_GPIO_PUD_UP);
+#endif /* USE_BCMLIB */
+
+#if defined(USE_LGPIO)
+    /* TODO */
+#endif /* USE_LGPIO */
 
     // Configure the ButtonConfig with the event handler, and enable all higher
     // level events.
@@ -597,7 +855,8 @@ static void RPi_Button_setup()
 
 static void RPi_Button_loop()
 {
-  if (settings->adapter == ADAPTER_WAVESHARE_PI_HAT_2_7) {
+  if (settings->adapter == ADAPTER_WAVESHARE_PI_HAT_2_7 ||
+      settings->adapter == ADAPTER_WAVESHARE_PI_HAT_2_7_V2) {
     button_mode.check();
     button_up.check();
     button_down.check();
@@ -606,12 +865,19 @@ static void RPi_Button_loop()
 
 static void RPi_Button_fini()
 {
-  if (settings->adapter == ADAPTER_WAVESHARE_PI_HAT_2_7) {
+  if (settings->adapter == ADAPTER_WAVESHARE_PI_HAT_2_7 ||
+      settings->adapter == ADAPTER_WAVESHARE_PI_HAT_2_7_V2) {
+#if defined(USE_BCMLIB)
     // Clears the Pull-up mode for the pins.
     bcm2835_gpio_set_pud(SOC_GPIO_BUTTON_MODE,  BCM2835_GPIO_PUD_OFF);
     bcm2835_gpio_set_pud(SOC_GPIO_BUTTON_UP,    BCM2835_GPIO_PUD_OFF);
     bcm2835_gpio_set_pud(SOC_GPIO_BUTTON_DOWN,  BCM2835_GPIO_PUD_OFF);
 //  bcm2835_gpio_set_pud(SOC_GPIO_BUTTON_4,     BCM2835_GPIO_PUD_OFF);
+#endif /* USE_BCMLIB */
+
+#if defined(USE_LGPIO)
+    /* TODO */
+#endif /* USE_LGPIO */
   }
 }
 
@@ -629,9 +895,14 @@ const SoC_ops_t RPi_ops = {
   SOC_RPi,
   "RPi",
   RPi_setup,
+  RPi_post_init,
+  RPi_loop,
   RPi_fini,
+  RPi_reset,
   RPi_getChipId,
-  NULL,
+  RPi_getFreeHeap,
+  RPi_EEPROM_begin,
+  RPi_EEPROM_extension,
   NULL,
   NULL,
   RPi_swSer_begin,
@@ -640,12 +911,12 @@ const SoC_ops_t RPi_ops = {
   NULL,
   RPi_Battery_setup,
   RPi_Battery_voltage,
-  RPi_EPD_setup,
-  RPi_EPD_fini,
-  RPi_EPD_is_ready,
-  RPi_EPD_update,
+  RPi_Display_setup,
+  RPi_Display_loop,
+  RPi_Display_fini,
+  RPi_Display_is_ready,
+  RPi_Display_update,
   RPi_WiFi_Receive_UDP,
-  RPi_WiFi_Transmit_UDP,
   RPi_WiFi_clients_count,
   RPi_DB_init,
   RPi_DB_query,
@@ -656,7 +927,8 @@ const SoC_ops_t RPi_ops = {
   RPi_Button_fini,
   RPi_WDT_setup,
   RPi_WDT_fini,
-  NULL
+  NULL,
+  NULL,
 };
 
 static bool inputAvailable()
@@ -724,23 +996,37 @@ int main(int argc, char *argv[])
       }
   }
 
+#if defined(USE_BCMLIB)
   // Init GPIO bcm
   if (!bcm2835_init()) {
       fprintf( stderr, "bcm2835_init() Failed\n\n" );
       exit(EXIT_FAILURE);
   }
+#endif /* USE_BCMLIB */
+
+#if defined(USE_LGPIO)
+  // Init GPIO lgpio
+  if (!lgpio_init()) {
+      fprintf( stderr, "lgpio_init() Failed\n\n" );
+      exit(EXIT_FAILURE);
+  }
+#endif /* USE_LGPIO */
 
   Serial.begin(SERIAL_OUT_BR);
 
   hw_info.soc = SoC_setup(); // Has to be very first procedure in the execution order
 
   Serial.println();
-  Serial.print(F(SKYVIEW_IDENT));
+  Serial.print(F(SKYVIEW_IDENT "-"));
   Serial.print(SoC->name);
   Serial.print(F(" FW.REV: " SKYVIEW_FIRMWARE_VERSION " DEV.ID: "));
   Serial.println(String(SoC->getChipId(), HEX));
-  Serial.println(F("Copyright (C) 2019-2021 Linar Yusupov. All rights reserved."));
+  Serial.println(F("Copyright (C) 2019-2026 Linar Yusupov. All rights reserved."));
   Serial.flush();
+
+#if !defined(EXCLUDE_EEPROM)
+  EEPROM_setup();
+#endif /* EXCLUDE_EEPROM */
 
   RPi_ParseSettings();
 
@@ -750,10 +1036,11 @@ int main(int argc, char *argv[])
   switch (settings->adapter)
   {
   case ADAPTER_WAVESHARE_PI_HAT_2_7:
+  case ADAPTER_WAVESHARE_PI_HAT_2_7_V2:
     Serial.print(F("Intializing E-ink display module (may take up to 10 seconds)... "));
     Serial.flush();
 
-    hw_info.display = EPD_setup(!isSysVinit);
+    hw_info.display = SoC->Display_setup(!isSysVinit);
     if (hw_info.display != DISPLAY_NONE) {
       Serial.println(F(" done."));
     } else {
@@ -772,7 +1059,7 @@ int main(int argc, char *argv[])
   if (isSysVinit) {
     if (hw_info.display == DISPLAY_EPD_2_7) {
       EPD_text_Draw_Message("PLEASE,", "WAIT");
-      SoC->EPD_update(EPD_UPDATE_SLOW);
+      SoC->Display_update(EPD_UPDATE_SLOW);
     }
 
     SoC->Button_fini();
@@ -800,6 +1087,36 @@ int main(int argc, char *argv[])
 
   Traffic_setup();
 
+#if defined(USE_BRIDGE)
+  Bridge.begin();
+
+  WebApp.get("/", &index_page);
+  WebApp.get("/settings", &settings_page);
+  WebApp.get("/input", &input_page);
+  WebApp.get("/about", &about_page);
+  WebApp.notFound(&notFound);
+
+  WebServer.listenOnLocalhost();
+  WebServer.begin();
+
+  struct hostent *this_host = gethostbyname("pione.local");
+
+  if (this_host == NULL) {
+    dest_IP = IPAddress(255,255,255,255);
+  } else {
+    IPAddress this_IP = IPAddress((const uint8_t *)(this_host->h_addr_list[0]));
+    dest_IP = IPAddress((uint32_t) this_IP | ~((uint32_t) 0x00FFFFFF));
+  }
+
+  Serial.print(F("HTTP server has started at port: "));
+  Serial.println((unsigned long) HTTP_SRV_PORT);
+
+  // Uni_Udp.begin(RELAY_SRC_PORT);
+
+  // Serial.print(F("UDP  server has started at port: "));
+  // Serial.println((unsigned long) RELAY_SRC_PORT);
+#endif /* USE_BRIDGE */
+
   SoC->WDT_setup();
 
   while (true) {
@@ -810,20 +1127,17 @@ int main(int argc, char *argv[])
 
     Traffic_loop();
 
-    switch (hw_info.display)
-    {
-    case DISPLAY_EPD_2_7:
-      EPD_loop();
-      break;
-    case DISPLAY_OLED_2_4:
-      OLED_loop();
-      break;
-    default:
-      break;
-    }
+    SoC->Display_loop();
 
     Traffic_ClearExpired();
+
+    SoC->loop();
   }
+
+#if defined(USE_BRIDGE)
+  WebServer.end();
+  // Uni_Udp.stop();
+#endif /* USE_BRIDGE */
 
   return 0;
 }
@@ -834,9 +1148,14 @@ void shutdown(const char *msg)
 
   SoC->DB_fini();
 
-  EPD_fini(msg);
+  SoC->Display_fini(msg, screen_saver);
 
   SoC->Button_fini();
+
+#if defined(USE_BRIDGE)
+  WebServer.end();
+  // Uni_Udp.stop();
+#endif /* USE_BRIDGE */
 
   SoC_fini();
 }

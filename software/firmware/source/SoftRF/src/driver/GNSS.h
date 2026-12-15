@@ -1,6 +1,6 @@
 /*
  * GNSSHelper.h
- * Copyright (C) 2016-2022 Linar Yusupov
+ * Copyright (C) 2016-2026 Linar Yusupov
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -16,8 +16,6 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
-// this file based on v1.2.
-
 #ifndef GNSSHELPER_H
 #define GNSSHELPER_H
 
@@ -32,12 +30,14 @@ typedef enum
   GNSS_MODULE_U8,   /* Ublox 8 */
   GNSS_MODULE_U9,   /* Ublox 9 */
   GNSS_MODULE_U10,  /* Ublox 10 */
-  GNSS_MODULE_U11,  /* RESERVED */
+  GNSS_MODULE_U11,  /* Ublox 11 */
+  GNSS_MODULE_U12,  /* RESERVED */
   GNSS_MODULE_MAV,  /* MAVLink */
   GNSS_MODULE_SONY, /* S7XG */
   GNSS_MODULE_AT65, /* AT6558 */
   GNSS_MODULE_MT33, /* L80 */
   GNSS_MODULE_GOKE, /* Air530 */
+  GNSS_MODULE_UC65, /* Unicore FirebirdII UC6580 */
   GNSS_MODULE_AG33, /* Airoha AG3335 */
 } gnss_id_t;
 
@@ -50,7 +50,6 @@ typedef struct gnss_chip_ops_struct {
   uint16_t  rmc_ms;
 } gnss_chip_ops_t;
 
-//#define ENABLE_GNSS_STATS
 #if defined(ENABLE_GNSS_STATS)
 typedef struct gnss_stat_struct {
   unsigned long gga_count;
@@ -68,23 +67,11 @@ void GNSS_loop       (void);
 void GNSS_fini       (void);
 void GNSSTimeSync    (void);
 void PickGNSSFix     (void);
-#if !defined(EXCLUDE_EGM96)
-void LookupSeparation (float, float);
-float EGM96GeoidSeparation();
-#endif
-uint8_t leap_seconds_valid(void);
+int LookupSeparation (float, float);
 
-extern const gnss_chip_ops_t *gnss_chip;  // added
 extern TinyGPSPlus gnss;
-extern gnss_id_t gnss_id;
 extern volatile unsigned long PPS_TimeMarker;
 extern const char *GNSS_name[];
-extern int8_t leap_seconds_correction;
-extern bool gnss_needs_reset;
-extern bool gnss_new_fix;
-extern bool gnss_new_time;
-extern bool gnss_time_from_rmc;
-extern uint32_t latest_Commit_Time;
-extern uint32_t GNSSTimeSyncMarker;
+extern const gnss_chip_ops_t generic_nmea_ops;
 
 #endif /* GNSSHELPER_H */

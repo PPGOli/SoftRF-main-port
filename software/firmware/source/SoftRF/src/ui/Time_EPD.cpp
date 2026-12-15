@@ -1,6 +1,6 @@
 /*
  * View_Time_EPD.cpp
- * Copyright (C) 2019-2022 Linar Yusupov
+ * Copyright (C) 2019-2026 Linar Yusupov
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -16,27 +16,24 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
-// this is modified from v1.1.
-
 #include "../system/SoC.h"
 
 #if defined(USE_EPAPER)
 
 #include "../driver/EPD.h"
 #include "../driver/Battery.h"
-#include "../TrafficHelper.h"
+
+#if defined(ARDUINO_ARCH_NRF52) || defined(CONFIG_IDF_TARGET_ESP32S3)
+#include <pcf8563.h>
+
+extern PCF8563_Class *rtc;
+extern RTC_Date fw_build_date_time;
+#endif /* ARDUINO_ARCH_NRF52 CONFIG_IDF_TARGET_ESP32S3 */
 
 #if defined(ARDUINO_ARCH_NRF52)
-#include <pcf8563.h>
 #include <bluefruit.h>
-
-extern RTC_Date fw_build_date_time;
 #endif /* ARDUINO_ARCH_NRF52 */
 
-#include <gfxfont.h>
-#include <Fonts/FreeMonoBold24pt7b.h>
-#include <Fonts/FreeMonoBold12pt7b.h>
-#include <Fonts/FreeMono18pt7b.h>
 #include "U8g2_for_Adafruit_GFX.h"
 
 static const char TZ_text[] = "UTC";
@@ -61,7 +58,7 @@ void EPD_time_setup()
 
 void EPD_time_loop()
 {
-  char buf_hm[16];
+  char buf_hm[8];
   char buf_sec[4];
 
   int16_t  tbx, tby;
@@ -80,8 +77,7 @@ void EPD_time_loop()
     strcpy(buf_hm, "--:--");
     strcpy(buf_sec, "  ");
 
-#if defined(ARDUINO_ARCH_NRF52)
-
+#if defined(ARDUINO_ARCH_NRF52) || defined(CONFIG_IDF_TARGET_ESP32S3)
     if (rtc && rtc->isVaild()) {
       RTC_Date now = rtc->getDateTime();
 
@@ -92,9 +88,10 @@ void EPD_time_loop()
         snprintf(buf_sec, sizeof(buf_sec), "%02d"    , now.second);
       }
     }
+#endif /* ARDUINO_ARCH_NRF52 CONFIG_IDF_TARGET_ESP32S3 */
 
+#if defined(ARDUINO_ARCH_NRF52)
     ble_has_client = Bluefruit.connected();
-
 #endif /* ARDUINO_ARCH_NRF52 */
 
     display->fillScreen(GxEPD_WHITE);
@@ -115,24 +112,14 @@ void EPD_time_loop()
     display->setFont(&FreeMonoBold24pt7b);
     display->getTextBounds(buf_hm, 0, 0, &tbx, &tby, &tbw, &tbh);
 
-    display->setCursor((display->width() - tbw) / 2, display->height() / 2 - 10);
+    display->setCursor((display->width() - tbw) / 2, display->height() / 2);
     display->print(buf_hm);
 
     display->setFont(&FreeMono18pt7b);
     display->getTextBounds(buf_sec, 0, 0, &tbx, &tby, &tbw, &tbh);
 
-    display->setCursor((display->width() - tbw) / 2, display->height() / 2 + tbh + tbh - 20);
+    display->setCursor((display->width() - tbw) / 2, display->height() / 2 + tbh + tbh);
     display->print(buf_sec);
-
-    // show the latest max RSSI
-    int acrfts_counter = Traffic_Count();   // maxrssi is a byproduct
-    if (maxrssi < 0) {
-      snprintf(buf_hm,  sizeof(buf_hm),  "max RSSI %d", maxrssi);
-      display->setFont(&FreeMonoBold12pt7b);
-      display->getTextBounds(buf_hm, 0, 0, &tbx, &tby, &tbw, &tbh);
-      display->setCursor((display->width() - tbw) / 2, display->height() - 20);
-      display->print(buf_hm);
-    }
 
 #if defined(USE_EPD_TASK)
     /* a signal to background EPD update task */

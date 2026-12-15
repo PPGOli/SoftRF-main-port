@@ -314,7 +314,9 @@ static void SetDIO3AsTcxoCtrl (uint8_t voltage) {
     uint32_t timeout = 320;
     uint8_t data[] = {voltage, (timeout >> 16) & 0xff, (timeout >> 8) & 0xff, timeout & 0xff };
 
-#if defined(__ASR6501__) || defined(ARDUINO_GENERIC_WLE5CCUX)
+#if defined(__ASR6501__)  || defined(ARDUINO_GENERIC_WLE5CCUX) || \
+    defined(ARDUINO_GENERIC_WL55CCUX) || defined(RASPBERRY_PI) || \
+    defined(LUCKFOX_LYRA)
     if (hal_pin_tcxo(voltage))
 #elif defined(ARDUINO_ARCH_ASR6601)
     if (LORAC->CR1 & 0x1)
@@ -363,6 +365,7 @@ static void SetTxContinuousWave (void) {
 // set radio in receive mode (abort after timeout [1/64ms], or with timeout=0 after frame received, or continuous with timeout=FFFFFF)
 static void SetRx (uint32_t timeout64ms) {
     uint8_t timeout[3] = { timeout64ms >> 16, timeout64ms >> 8, timeout64ms };
+
     WriteReg(REG_RXGAIN, 0x96); // max LNA gain, increase current by ~2mA for around ~3dB in sensitivity
     writecmd(CMD_SETRX, timeout, 3);
 }
@@ -465,14 +468,14 @@ static void SetModulationParamsFsk (void) {
     uint32_t Fdev;
     switch (LMIC.protocol->deviation)
     {
-//    case RF_FREQUENCY_DEVIATION_9_6KHZ:
-//      Fdev = 0x2752; /* ( 9600 * (0x1 << 25)) / 32000000 */
-//      break;
-//    case RF_FREQUENCY_DEVIATION_19_2KHZ:
-//      Fdev = 0x4EA4; /* (19200 * (0x1 << 25)) / 32000000 */
-//      break;
+    case RF_FREQUENCY_DEVIATION_10KHZ:
+      Fdev = 0x28F5; /* (10000 * (0x1 << 25)) / 32000000 */
+      break;
     case RF_FREQUENCY_DEVIATION_12_5KHZ:
       Fdev = 0x3333; /* (12500 * (0x1 << 25)) / 32000000 */
+      break;
+    case RF_FREQUENCY_DEVIATION_19_2KHZ:
+      Fdev = 0x4EA4; /* (19200 * (0x1 << 25)) / 32000000 */
       break;
     case RF_FREQUENCY_DEVIATION_25KHZ:
       Fdev = 0x6666; /* (25000 * (0x1 << 25)) / 32000000 */
@@ -505,55 +508,35 @@ static void SetPacketParamsLora (u2_t rps, int len, int inv) {
 static void SetPacketParamsFsk (u2_t rps, int len, u1_t quirks) {
     uint8_t param[9];
 
-#if 1
-    param[0] = 0;
-    param[1] = ((LMIC.protocol->preamble_size) << 3);
-    param[2] = 0x04;     // PreambleDetectorLength 8 bits
-#else
-    uint16_t PreambleLength = LMIC.protocol->preamble_size;
-    PreambleLength <<= 3;      // convert bytes to bits
-    // to end with 0x55 use an odd number of bits
-    // - actually this does not make any difference
-    //if (LMIC.protocol->preamble_type == RF_PREAMBLE_TYPE_55)
-    //    ++PreambleLength;
-
-// test: PreambleLength = 5;
-// that was received both by PowerFLARM and by SoftRF in dual FLR_ADSL reception mode
-
+    uint16_t PreambleLength = LMIC.protocol->preamble_size * 8;
     param[0] = (PreambleLength >> 8 ) & 0xFF;
     param[1] = (PreambleLength      ) & 0xFF;
-
     uint8_t PreambleDetectorLength;
     switch (LMIC.protocol->preamble_size)
     {
     case 0:
+      PreambleDetectorLength = 0x00;
+      break;
     case 1:
-      PreambleDetectorLength = 0x00;   // disable
+      PreambleDetectorLength = 0x04;
       break;
     case 2:
-      // Legacy, OGNTP
-      PreambleDetectorLength = 0x04;   // 8 bits
-      break;
-    case 3:
       PreambleDetectorLength = 0x05;
       break;
-    case 4:
+    case 3:
       PreambleDetectorLength = 0x06;
       break;
+    case 4:
     default:
       PreambleDetectorLength = 0x07;
       break;
-    }
+    }    
     param[2] = PreambleDetectorLength; // RX preamble detector length
-#endif
 
     uint8_t SyncWordLength = LMIC.protocol->syncword_size << 3;
     if (quirks == RX_QUIRKS) {
-      if (LMIC.protocol->syncword_skip != 0) {
-          // when receiving, ignore this many sync bytes
-          SyncWordLength -= (LMIC.protocol->syncword_skip << 3);
-      } else if (LMIC.protocol->syncword_size == 2 && LMIC.protocol->syncword[0] == 0xB4) {
-          /* Work around premature P3I (but not FLR_ADSL) syncword detection */
+      /* Work around premature P3I syncword detection */
+      if (LMIC.protocol->syncword_size == 2) {
           SyncWordLength += SyncWordLength;
       }
     }
@@ -617,7 +600,7 @@ static void SetDioIrqParams (uint16_t mask) {
 
 // set tx power (in dBm)
 static void SetTxPower (s1_t pw) {
-#if defined(ARDUINO_GENERIC_WLE5CCUX)
+#if defined(ARDUINO_GENERIC_WLE5CCUX) || defined(ARDUINO_GENERIC_WL55CCUX)
     if (lmic_wle_rf_output) {
       // high power PA: -9 ... +22 dBm
       if (pw > 22) pw = 22;
@@ -665,19 +648,12 @@ static void SetSyncWordFsk (uint8_t quirks) {
 //    uint8_t buf[3] = { syncword >> 16, syncword >> 8, syncword & 0xFF };
 //    WriteRegs(REG_SYNCWORD0, buf, 3);
     if (quirks == RX_QUIRKS) {
-      if (LMIC.protocol->syncword_size == 2 && LMIC.protocol->syncword[0] == 0xB4) {
-        /* Work around premature P3I (but not FLR_ADSL) syncword detection */
+      /* Work around premature P3I syncword detection */
+      if (LMIC.protocol->syncword_size == 2) {
         uint8_t preamble = LMIC.protocol->preamble_type == RF_PREAMBLE_TYPE_AA ? 0xAA : 0x55;
         WriteReg (REG_SYNCWORD0, preamble);
         WriteReg (REG_SYNCWORD1, preamble);
         WriteRegs(REG_SYNCWORD2, LMIC.protocol->syncword, LMIC.protocol->syncword_size);
-        return;
-      }
-      uint8_t syncskip = LMIC.protocol->syncword_skip;
-      if (syncskip != 0) {
-        // when receiving, ignore this many sync bytes
-        const uint8_t *syncword = LMIC.protocol->syncword;
-        WriteRegs(REG_SYNCWORD0, syncword + syncskip, LMIC.protocol->syncword_size - syncskip);
         return;
       }
     }

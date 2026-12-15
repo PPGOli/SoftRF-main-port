@@ -1,6 +1,6 @@
 /*
  * SoftRF.h
- * Copyright (C) 2016-2021 Linar Yusupov
+ * Copyright (C) 2016-2026 Linar Yusupov
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -16,36 +16,33 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
-// this version incorporates some things from main branch v1.1.
-
 #ifndef SOFTRF_H
 #define SOFTRF_H
-
-#define SOFTRF
 
 #if defined(ARDUINO) || defined(HACKRF_ONE)
 #include <Arduino.h>
 #endif /* ARDUINO */
 
-#if defined(ENERGIA_ARCH_CC13XX) || defined(ENERGIA_ARCH_CC13X2) || defined(HACKRF_ONE) || defined(ARDUINO_ARCH_AVR)
+#if defined(ENERGIA_ARCH_CC13XX) || defined(ENERGIA_ARCH_CC13X2)        || \
+    defined(HACKRF_ONE)          || defined(ARDUINO_ARCH_AVR)           || \
+    defined(ARDUINO_ARCH_SILABS) || defined(ARDUINO_ARCH_NRF54L15CLEAN) || \
+    defined(ARDUINO_ARCH_SF32LB52)
 #include <TimeLib.h>
-#endif /* ENERGIA_ARCH_CC13XX || ENERGIA_ARCH_CC13X2 || defined(HACKRF_ONE) */
+#endif /* CC13XX || CC13X2 || HACKRF_ONE || AVR || SILABS */
 
-#if defined(RASPBERRY_PI)
+#if defined(RASPBERRY_PI) || defined(LUCKFOX_LYRA)
 #include <raspi/raspi.h>
 #endif /* RASPBERRY_PI */
 
-#define SOFTRF_FIRMWARE_VERSION "OO213"
 #define SOFTRF_IDENT            "SoftRF"
-#define SOFTRF_USB_FW_VERSION   0x0101
+#define SOFTRF_FIRMWARE_VERSION "1.10-MB1"
+#define SOFTRF_USB_FW_VERSION   0x0110
 
-#define ENTRY_EXPIRATION_TIME  30 /* seconds - was 17 - NMEA export limited further by 'expire' setting */
-#define NONDIR_EXPIRATION       5 /* seconds */
-#define EXPORT_EXPIRATION_TIME  5 /* seconds - PFLAA export cutoff - default value for 'expire' setting */
-#define ENTRY_RELAY_TIME       15 /* seconds - in normal mode, how often to relay same aircraft */
-#define RELAY_ONLY_TIME         2 /* seconds - in relay-only mode, how often to relay same aircraft */
-#define ANY_RELAY_TIME          5 /* seconds - in normal mode, how often to relay any aircraft */
-#define LED_EXPIRATION_TIME     5 /* seconds */
+#define ENTRY_EXPIRATION_TIME   10 /* seconds */
+#define LED_EXPIRATION_TIME     5  /* seconds */
+#define EXPORT_EXPIRATION_TIME  5  /* seconds */
+
+#define SETTINGS_JSON_PATH      "/settings.json"
 
 /*
  * If you need for SoftRF to operate in wireless
@@ -67,22 +64,15 @@
 // KEY:  12345678
 // IP: 192.168.1.1
 // NETMASK: 255.255.255.0
-
-// defaults for station (client) mode
-//   - oriented towards use with XCVario:
-#define MY_ACCESSPOINT_SSID "XCVario-1234"
-#define MY_ACCESSPOINT_PSK  "xcvario-21"
+#define MY_ACCESSPOINT_SSID ""
+#define MY_ACCESSPOINT_PSK  ""
 
 #define RELAY_DST_PORT  12390
 #define RELAY_SRC_PORT  (RELAY_DST_PORT - 1)
 
 #define GDL90_DST_PORT    4000
+#define NMEA_UDP_PORT     10110
 #define NMEA_TCP_PORT     2000
-#define NMEA_UDP_PORT     10110  // default local port to listen for UDP packets
-#define NMEA_UDP_PORT2    10111  // alternative NMEA output port
-#define ALT_UDP_PORT      4352   // input port if NMEA UDP output is using NMEA_UDP_PORT
-#define ALT_TCP_PORT      8880             // XCvario
-#define NMEA_TCP_IP       "192.168.4.1"    // XCVario
 
 /*
  * Serial I/O default values.
@@ -123,131 +113,42 @@
 #define ENABLE_AHRS
 #endif /* PREMIUM_PACKAGE */
 
-#define CALLSIGN_LEN 33    // to fit FANET "name" field - was 10 = size of mdb.callsign + 1
-
-typedef struct CONTAINER {
+typedef struct UFO {
+    uint8_t   raw[34];
+    time_t    timestamp;
 
     uint8_t   protocol;
-    uint8_t   tx_type;
+
+    uint32_t  addr;
     uint8_t   addr_type;
-    int8_t    alarm_level;
-    int8_t    alert_level;
-
-    time_t    timestamp;      // seconds (unix epoch)
-    time_t    timerelayed;
-    uint32_t  addr;
-    float     latitude;      // signed decimal-degrees
-    float     longitude;
-    float     altitude;      // meters, changed to store altitude above ellipsoid
-    float     geoid_separation; // meters = Height of the Geoid (mean sea level) above the Ellipsoid
-    float     pressure_altitude;
-    float     baro_alt_diff;    // only from ADS-B <<< check units & sign
-    float     course;     /* CoG */   // degrees
-    float     heading;    /* where the nose points = course - wind drift */
-    float     speed;      /* ground speed in knots */
-    float     vs;         /* feet per minute vertical speed */
-
-    /* to be able to compute turn & climb rates */
-    uint32_t  gnsstime_ms;    /* hopefully a more precise timestamp */
-    uint32_t  prevtime_ms;    /* preceding timestamp */
-    uint32_t  projtime_ms;    /* timestamp of last course projection */
-    float     prevcourse;     /* previous course */
-    float     prevheading;    /* previous heading */
-/*  float     prevspeed;  */  /* previous speed */
-    float     prevaltitude;   /* previous altitude */
-    float     distance;       // meters
-    float     mindist;
-    float     bearing;
-    float     turnrate;       // ground reference
-    float     alt_diff;
-    float     maxrssirelalt;
-    float     adj_alt_diff;
-    float     adj_distance;
-
-    // projections in air reference frame for "Legacy" collision prediction
-    int16_t   air_ns[6];
-    int16_t   air_ew[6];
-
-    /* 'legacy' specific data */
-    int16_t   fla_ns[4];     // quarter-meters per second
-    int16_t   fla_ew[4];
-    int32_t   dx;        // EW distance to this other aircraft, in meters
-    int32_t   dy;        // NS distance
-//  uint8_t   msg_type;  // 2 = new 2024 protocol
-    bool      stealth;
-    bool      no_track;
-    bool      relayed;    // has already been relayed one hop
-    uint8_t   aircraft_type;
-    uint8_t   airborne;
-    int8_t    circling;   // 1=right, -1=left
-
-    uint8_t   next;       // for linking into a list
-    uint8_t   alert;      /* bitmap of issued voice/tone/ble/... alerts */
-
-    int16_t   RelativeHeading;    // for voice and strobe
-
-    uint16_t  hdop; /* cm */
-    uint32_t  last_crc;
-    int8_t    rssi;
-    int8_t    mindistrssi;
-    int8_t    maxrssi;
-    int8_t    pflam;
-
-    /* ADS-B (ES, UAT, GDL90) specific data */
-    uint32_t  positiontime;
-    uint32_t  velocitytime;
-    uint32_t  mode_s_time;
-    uint8_t   callsign[CALLSIGN_LEN];
-
-} container_t;
-
-// only the fields needed for processing incoming radio messages
-// - made this smaller than 'container' since it is copied over and over
-typedef struct UFO {
-//#if defined(RASPBERRY_PI) || defined(ARDUINO_ARCH_NRF52)
-#if defined(RASPBERRY_PI)
-    uint8_t   raw[34];
-#endif
-    uint32_t  addr;
     float     latitude;
     float     longitude;
     float     altitude;
     float     pressure_altitude;
-    time_t    timestamp;
-    uint32_t  gnsstime_ms;
-    float     speed;
-    float     course;
-    float     turnrate;
-    float     vs;
-    uint16_t  hdop;
-    uint32_t  last_crc;         // was 16 bits, but allow for 24 bits in ADS-L
-    // those below can be bit-packed into a smaller space:
-    uint8_t   protocol;         // needs 4 bits
-    uint8_t   tx_type;          // needs 3+ bits
-    uint8_t   addr_type;        // needs 3 bits
-    uint8_t   aircraft_type;    // needs 4 bits
-    uint8_t   airborne;         // needs 1 bit
-    int8_t    circling;         // needs 2 bits (signed)
-    bool      stealth;          // needs 1 bit
-    bool      no_track;         // needs 1 bit
-    bool      relayed;          // needs 1 bit
-} ufo_t;
+    float     course;     /* CoG */
+    float     speed;      /* ground speed in knots */
+    uint8_t   aircraft_type;
 
-// only the fields needed for processing ADS-B messages:
-typedef struct ADSBFO {
-    uint32_t  addr;
-    float     latitude;
-    float     longitude;
-    float     altitude;    // meters
-    float     distance;    // meters
+    float     vs; /* feet per minute */
+
+    bool      stealth;
+    bool      no_track;
+
+    int8_t    ns[4];
+    int8_t    ew[4];
+
+    float     geoid_separation; /* metres */
+    uint16_t  hdop; /* cm */
+    int16_t   rssi;
+
+    /* 'legacy' specific data */
+    float     distance;
     float     bearing;
-    int32_t   dx;          // EW distance to this other aircraft, in meters
-    int32_t   dy;          // NS distance
-    uint8_t   tx_type;
-    // if the following are added can remove all reference to "mm" at the "fo1090" level:
-    //int8_t    rssi;
-    //int8_t    alt_type;
-} adsfo_t;
+    int8_t    alarm_level;
+
+    /* ADS-B (ES, UAT, GDL90) specific data */
+    uint8_t   callsign[8];
+} ufo_t;
 
 typedef struct hardware_info {
     byte  model;
@@ -276,7 +177,6 @@ typedef struct IODev_ops_struct {
   int (*available)(void);
   int (*read)(void);
   size_t (*write)(const uint8_t *buffer, size_t size);
-  void (*flushTXD)();
 } IODev_ops_t;
 
 typedef struct DB_ops_struct {
@@ -287,7 +187,7 @@ typedef struct DB_ops_struct {
 
 enum
 {
-	SOFTRF_MODE_NORMAL,      // 0
+	SOFTRF_MODE_NORMAL,
 	SOFTRF_MODE_WATCHOUT,
 	SOFTRF_MODE_BRIDGE,
 	SOFTRF_MODE_RELAY,
@@ -296,26 +196,15 @@ enum
 	SOFTRF_MODE_UAV,
 	SOFTRF_MODE_RECEIVER,
 	SOFTRF_MODE_CASUAL,
-	SOFTRF_MODE_GPSBRIDGE,   // 9
-	SOFTRF_MODE_MORENMEA     // obsolete
 };
-
-#define SOFTRF_MODE_EEPROM 16     // avoid flash file system
 
 enum
 {
-// models supported by this version of SoftRF:
-	SOFTRF_MODEL_PRIME_MK2, // 0 Lilygo T-Beam (not "Supreme")
-	SOFTRF_MODEL_BADGE,     // 1 Lilygo T-Echo
-	SOFTRF_MODEL_CARD,      // 2 Seeed Studios T1000-E
-	SOFTRF_MODEL_HANDHELD,  // 3 Elecrow Thinknode M1
-	SOFTRF_MODEL_POCKET,    // 4 Elecrow Thinknode M3
-	SOFTRF_MODEL_CARD_MK3,  // 5 Seeed Studios X1
-// models not supported by this version of SoftRF:
 	SOFTRF_MODEL_UNKNOWN,
 	SOFTRF_MODEL_STANDALONE,
 	SOFTRF_MODEL_PRIME,
 	SOFTRF_MODEL_UAV,
+	SOFTRF_MODEL_PRIME_MK2,
 	SOFTRF_MODEL_RASPBERRY,
 	SOFTRF_MODEL_UAT,
 	SOFTRF_MODEL_SKYVIEW,
@@ -326,6 +215,7 @@ enum
 	SOFTRF_MODEL_UNI,
 	SOFTRF_MODEL_WEBTOP_SERIAL,
 	SOFTRF_MODEL_MINI,
+	SOFTRF_MODEL_BADGE,
 	SOFTRF_MODEL_ES,
 	SOFTRF_MODEL_BRACELET,
 	SOFTRF_MODEL_ACADEMY,
@@ -337,33 +227,55 @@ enum
 	SOFTRF_MODEL_MIDI,
 	SOFTRF_MODEL_ECO,
 	SOFTRF_MODEL_INK,
+	SOFTRF_MODEL_CARD,
 	SOFTRF_MODEL_COZY,
 	SOFTRF_MODEL_NEO,
+	SOFTRF_MODEL_HANDHELD,
 	SOFTRF_MODEL_GIZMO,
 	SOFTRF_MODEL_NANO,
 	SOFTRF_MODEL_DECENT,
 	SOFTRF_MODEL_LYRA,
 	SOFTRF_MODEL_AIRVENTURE,
 	SOFTRF_MODEL_SOLARIS,
+	SOFTRF_MODEL_POCKET,
 	SOFTRF_MODEL_LABUBU,
 	SOFTRF_MODEL_CONCORDE,
 	SOFTRF_MODEL_RUGGED,
+	SOFTRF_MODEL_PRIME_MK4,
+	SOFTRF_MODEL_RETRO_MK2,
+	SOFTRF_MODEL_CARD_MK2,
+	SOFTRF_MODEL_CARD_MK3,
+	SOFTRF_MODEL_STYLUS,
+	SOFTRF_MODEL_NODARA,
+	SOFTRF_MODEL_NANO_MK2,
+};
+
+enum
+{
+	STD_EDN_REV_DEFAULT    = 0,
+	STD_EDN_REV_T3_1_1     = 11,
+	STD_EDN_REV_T3_1_6     = 16,
+	STD_EDN_REV_S3_DEVKIT  = 203,
+	STD_EDN_REV_BPICOW     = 4,
+	STD_EDN_REV_EHUB       = 5,
+	STD_EDN_REV_T3S3_OLED  = 6,
+	STD_EDN_REV_WT99P4C5   = 7,
+	STD_EDN_REV_P4_EVB     = 8,
+	STD_EDN_REV_LYRA       = 9,
+	STD_EDN_REV_C5_DEVKIT  = 10,
 };
 
 enum
 {
 	SOFTRF_SHUTDOWN_NONE,
 	SOFTRF_SHUTDOWN_DEFAULT,
-	SOFTRF_SHUTDOWN_RESET,
 	SOFTRF_SHUTDOWN_DEBUG,
 	SOFTRF_SHUTDOWN_ABORT,
 	SOFTRF_SHUTDOWN_WATCHDOG,
 	SOFTRF_SHUTDOWN_NMEA,
 	SOFTRF_SHUTDOWN_BUTTON,
 	SOFTRF_SHUTDOWN_LOWBAT,
-	SOFTRF_SHUTDOWN_EXTPWR,
 	SOFTRF_SHUTDOWN_SENSOR,
-	SOFTRF_SHUTDOWN_CHARGE
 };
 
 enum
@@ -373,8 +285,6 @@ enum
 	STORAGE_CARD,
 	STORAGE_FLASH_AND_CARD,
 };
-
-#define STORAGE_SD STORAGE_CARD
 
 enum
 {
@@ -389,6 +299,7 @@ enum
 	IMU_ICM20948,
 	IMU_QMI8658,
 	IMU_BHI260AP,
+	IMU_LSM6DSO,
 };
 
 enum
@@ -397,9 +308,11 @@ enum
 	MAG_AK8963,
 	MAG_AK09916,
 	MAG_IIS2MDC,
+	MAG_QMC6309,
 	MAG_QMC6310U,
 	MAG_QMC6310N,
 	MAG_BMM150,
+	MAG_BMM350,
 };
 
 enum
@@ -436,20 +349,11 @@ enum
 	CAMERA_OV2710,
 };
 
-
-static inline uint32_t DevID_Mapper(uint32_t id)
-{
-  return (0x00800000 | (id & 0x000FFFFF));   // may be mapped to 0087xxxx in SoftRF.ino for transmissions
-}
-
-extern container_t ThisAircraft;
+extern ufo_t ThisAircraft;
 extern hardware_info_t hw_info;
 extern const float txrx_test_positions[90][2] PROGMEM;
-extern uint32_t SetupTimeMarker; 
-extern uint32_t GNSSTimeMarker;
 
-void reboot(void);
-void shutdown(int);
+extern void shutdown(int);
 
 #define TXRX_TEST_NUM_POSITIONS (sizeof(txrx_test_positions) / sizeof(float) / 2)
 #define TXRX_TEST_ALTITUDE    438.0
@@ -458,16 +362,9 @@ void shutdown(int);
 #define TXRX_TEST_VS          -300.0
 
 //#define ENABLE_TTN
-//#define ENABLE_BT_VOICE
 //#define TEST_PAW_ON_NICERF_SV610_FW466
 #define  DO_GDL90_FF_EXT
 
-#define LOGGER_IS_ENABLED 0
-
-#if LOGGER_IS_ENABLED
-#define StdOut  LogFile
-#else
 #define StdOut  Serial
-#endif /* LOGGER_IS_ENABLED */
 
 #endif /* SOFTRF_H */

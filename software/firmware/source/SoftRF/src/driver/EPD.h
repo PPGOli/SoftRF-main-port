@@ -1,6 +1,6 @@
 /*
  * EPDHelper.h
- * Copyright (C) 2019-2022 Linar Yusupov
+ * Copyright (C) 2019-2026 Linar Yusupov
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -22,6 +22,13 @@
 #if defined(USE_EPAPER)
 #define ENABLE_GxEPD2_GFX       1
 #include <GxEPD2_BW.h>
+
+extern const GFXfont FreeMono9pt7b PROGMEM;
+extern const GFXfont FreeMonoBold9pt7b PROGMEM;
+extern const GFXfont FreeMonoBold12pt7b PROGMEM;
+extern const GFXfont FreeMono18pt7b PROGMEM;
+extern const GFXfont FreeMonoBold18pt7b PROGMEM;
+extern const GFXfont FreeMonoBold24pt7b PROGMEM;
 #endif /* USE_EPAPER */
 
 #define EPD_EXPIRATION_TIME     5 /* seconds */
@@ -29,10 +36,10 @@
 #define NO_DATA_TEXT            "NO DATA"
 #define NO_FIX_TEXT             "NO FIX"
 
-#define NAVBOX1_TITLE           "SAT"
+#define NAVBOX1_TITLE           "ACFTS"
 #define NAVBOX2_TITLE           "BAT"
-#define NAVBOX3_TITLE           "ACFTS"
-#define NAVBOX4_TITLE           "ALARM"
+#define NAVBOX3_TITLE           "ID"
+#define NAVBOX4_TITLE           "PROTOCOL"
 #define NAVBOX5_TITLE           "RX"
 #define NAVBOX6_TITLE           "TX"
 
@@ -43,8 +50,6 @@
 
 #define TEXT_VIEW_LINE_LENGTH   13     /* characters */
 #define TEXT_VIEW_LINE_SPACING  12     /* pixels */
-#define CONF_VIEW_LINE_LENGTH   18     /* characters */
-#define CONF_VIEW_LINE_SPACING  12     /* pixels */
 #define INFO_1_LINE_SPACING     7      /* pixels */
 
 
@@ -52,8 +57,10 @@
 #define EPD_HIBERNATE           display->hibernate()
 //#define EPD_HIBERNATE         display->powerOff()
 
+#ifndef EPD_POWEROFF
 //#define	EPD_POWEROFF		      {}
 #define EPD_POWEROFF            display->powerOff()
+#endif /* EPD_POWEROFF */
 
 enum
 {
@@ -70,26 +77,22 @@ enum
 	VIEW_MODE_BARO,
 	VIEW_MODE_TIME,
 	VIEW_MODE_IMU,
-	VIEW_MODE_CONF,
 	VIEW_MODE_WIND,
+
 	VIEW_MODES_COUNT,
-	VIEW_CHANGE_SETTINGS,     // only reached via double-click on VIEW_MODE_CONF
-	VIEW_SAVE_SETTINGS,
-	VIEW_REBOOT,
-	VIEW_DONE
 };
 
 /*
  * 'Radar view' scale factor (outer circle diameter)
  *
  * Metric and Mixed:
- *  LOWEST - 20 KM diameter ( 10 KM radius)
- *  LOW    - 10 KM diameter (  5 KM radius)
- *  MEDIUM -  5 KM diameter (2.5 KM radius)
- *  HIGH   -  2 KM diameter (  1 KM radius)
+ *  LOWEST - 60 KM diameter (30 KM radius)
+ *  LOW    - 10 KM diameter ( 5 KM radius)
+ *  MEDIUM -  4 KM diameter ( 2 KM radius)
+ *  HIGH   -  2 KM diameter ( 1 KM radius)
  *
  * Imperial:
- *  LOWEST - 10 NM diameter (  5 NM radius)
+ *  LOWEST - 30 NM diameter ( 15 NM radius)
  *  LOW    -  5 NM diameter (2.5 NM radius)
  *  MEDIUM -  2 NM diameter (  1 NM radius)
  *  HIGH   -  1 NM diameter (0.5 NM radius)
@@ -125,13 +128,12 @@ enum
 	ID_REG,
 	ID_TAIL,
 	ID_MAM,
-	ID_TYPE,
-	ID_HEX
+	ID_TYPE
 };
 
 enum
 {
-	VOICE_0=0,
+	VOICE_OFF,
 	VOICE_1,
 	VOICE_2,
 	VOICE_3
@@ -185,11 +187,11 @@ typedef struct UI_Settings {
     uint8_t  rotate:2;
     uint8_t  orientation:1;
     uint8_t  adb:3;
-    uint8_t  epdidpref:2;
+    uint8_t  idpref:2;
 
-    uint8_t  viewmode:3;
+    uint8_t  vmode:3;
     uint8_t  voice:2;
-    uint8_t  antighost:3;
+    uint8_t  aghost:3;
 
     uint8_t  filter:4;
     uint8_t  power_save:4;
@@ -224,8 +226,7 @@ void EPD_fini(int, bool);
 void EPD_info1();
 void EPD_info2(int, char *, char *, char *);
 
-void EPD_Mode(bool same_page);
-void EPD_ModePrev(bool same_page);
+void EPD_Mode();
 void EPD_Up();
 void EPD_Down();
 void EPD_Message(const char *, const char *);
@@ -238,25 +239,12 @@ void EPD_status_prev();
 void EPD_radar_setup();
 void EPD_radar_loop();
 void EPD_radar_zoom();
-void EPD_radar_unzoom(bool wrap = true);
-
-void EPD_wind_loop();
+void EPD_radar_unzoom();
 
 void EPD_text_setup();
 void EPD_text_loop();
 void EPD_text_next();
 void EPD_text_prev();
-
-void EPD_conf_setup();
-void EPD_conf_loop();
-void EPD_conf_next();
-void EPD_conf_prev();
-
-void EPD_chgconf_save();
-void EPD_chgconf_loop();
-void EPD_chgconf_page();
-void EPD_chgconf_next();
-void EPD_chgconf_prev();
 
 void EPD_baro_setup();
 void EPD_baro_loop();
@@ -268,6 +256,9 @@ void EPD_imu_loop();
 void EPD_imu_next();
 void EPD_imu_prev();
 
+void EPD_wind_setup();
+void EPD_wind_loop();
+
 void EPD_time_setup();
 void EPD_time_loop();
 void EPD_time_next();
@@ -278,23 +269,14 @@ EPD_Task_t EPD_Task(void *);
 extern GxEPD2_GFX *display;
 #endif /* USE_EPAPER */
 
-void nRF52_Display_blank();
-
 extern unsigned long EPDTimeMarker;
-extern int EPD_view_mode;
-extern int EPD_prev_view;
-extern bool conf_initialized;
 extern bool EPD_vmode_updated;
-extern bool screen_saver;
-extern uint32_t screen_saver_timer;
 extern uint16_t EPD_pages_mask;
 extern volatile uint8_t EPD_update_in_progress;
-extern const char *Aircraft_Type[];
-extern const char *Region_Label[];
 extern ui_settings_t ui_settings;
-//extern ui_settings_t *ui;
+extern ui_settings_t *ui;
 
-static uint8_t sleep_icon_128x128[] PROGMEM = {
+static const uint8_t sleep_icon_128x128[] PROGMEM = {
   0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
   0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
   0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0f, 0xf0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,

@@ -1,6 +1,6 @@
 /*
  * JSONHelper.cpp
- * Copyright (C) 2018-2021 Linar Yusupov
+ * Copyright (C) 2018-2026 Linar Yusupov
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -16,30 +16,33 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
-#if defined(RASPBERRY_PI) || defined(ARDUINO_ARCH_NRF52)
-
-#include <ArduinoJson.h>
+#if defined(RASPBERRY_PI)        || defined(ARDUINO_ARCH_NRF52)  || \
+    defined(ARDUINO_ARCH_RP2040) || defined(ARDUINO_ARCH_RP2350) || \
+    defined(ARDUINO_ARCH_ESP32)  || defined(LUCKFOX_LYRA)        || \
+    defined(ARDUINO_ARCH_STM32)  || defined(ARDUINO_ARCH_NRF54L15CLEAN)
 
 #include "../../system/SoC.h"
 #include <TinyGPS++.h>
-#include "../../driver/Settings.h"
+#include "../../driver/EEPROM.h"
 #include "../../driver/RF.h"
 #include "../../driver/LED.h"
-#include "../../driver/Buzzer.h"
+#include "../../driver/Sound.h"
 #include "../../driver/Baro.h"
 #include "../../driver/EPD.h"
 #include "../../TrafficHelper.h"
 #include "NMEA.h"
 #include "GDL90.h"
 #include "D1090.h"
+
+#undef DEPRECATED
 #include "JSON.h"
 
 extern eeprom_t eeprom_block;
 extern settings_t *settings;
 
-#endif /* RASPBERRY_PI || ARDUINO_ARCH_NRF52 */
+#endif /* RASPBERRY_PI || ARDUINO_ARCH_NRF52 || ..._RP2040 || ..._ESP32 */
 
-#if defined(RASPBERRY_PI)
+#if defined(RASPBERRY_PI) || defined(LUCKFOX_LYRA)
 
 #include <iostream>
 #include <sstream>
@@ -47,7 +50,7 @@ extern settings_t *settings;
 #include <locale>
 #include <iomanip>
 
-StaticJsonDocument<JSON_BUFFER_SIZE> jsonDoc;
+StaticJsonBuffer<JSON_BUFFER_SIZE> jsonBuffer;
 
 bool hasValidGPSDFix = false;
 
@@ -70,15 +73,20 @@ void JSON_Export()
   char buffer[3 * 80 * MAX_TRACKING_OBJECTS];
   bool has_aircraft = false;
 
-  JsonObject root = jsonDoc.to<JsonObject>();
-  JsonArray aircraft_array = root.createNestedArray("aircraft");
+  JsonObject& root = jsonBuffer.createObject();
+  JsonArray& aircraft_array = root.createNestedArray("aircraft");
 
   for (int i=0; i < MAX_TRACKING_OBJECTS; i++) {
-    if (Container[i].addr && (this_moment - Container[i].timestamp) <= settings->expire) {
+    if (Container[i].addr && (this_moment - Container[i].timestamp) <= EXPORT_EXPIRATION_TIME) {
 
       distance = Container[i].distance;
 
-      if (distance < ALARM_ZONE_NONE) {
+      float max_distance = Container[i].protocol == RF_PROTOCOL_ADSB_1090 ||
+                           Container[i].protocol == RF_PROTOCOL_ADSB_UAT  ||
+                           Container[i].protocol == RF_PROTOCOL_FANET ?
+                           ALARM_ZONE_NONE_EXT : ALARM_ZONE_NONE;
+
+      if (distance < max_distance) {
 
         char hexbuf[8];
         char callsign[8+1];
@@ -87,7 +95,7 @@ void JSON_Export()
 
         snprintf(hexbuf, sizeof(hexbuf), "%06X", Container[i].addr);
 
-        JsonObject aircraft = aircraft_array.createNestedObject();
+        JsonObject& aircraft = aircraft_array.createNestedObject();
 
         aircraft["icaoAddress"] = hexbuf; // ICAO of the aircraft
         aircraft["trafficSource"] = 2; // 0 = 1090ES , 1 = UAT
@@ -124,14 +132,14 @@ void JSON_Export()
     Serial.println(buffer);
   }
 
-  jsonDoc.clear();
+  jsonBuffer.clear();
 }
 
-void parsePING(JsonObject root)
+void parsePING(JsonObject& root)
 {
   ping_aircraft_t *aircraft_array;
 
-  JsonArray aircraft = root["aircraft"];
+  JsonArray& aircraft = root["aircraft"];
 
   int size = aircraft.size();
   time_t timestamp = now();
@@ -145,7 +153,7 @@ void parsePING(JsonObject root)
     }
 
     for (int i=0; i < size; i++) {
-      JsonObject aircraft_obj = aircraft[i];
+      JsonObject& aircraft_obj = aircraft[i];
 
       aircraft_array[i].icaoAddress = aircraft_obj["icaoAddress"];
       aircraft_array[i].trafficSource = aircraft_obj["trafficSource"];
@@ -170,9 +178,8 @@ void parsePING(JsonObject root)
           aircraft_array[i].lonDD != 0.0 &&
           aircraft_array[i].altitudeMM != 0) {
 
-        //fo = EmptyFO;
-        EmptyFO(&fo);
-        //memset(fo.raw, 0, sizeof(fo.raw));
+        fo = EmptyFO;
+        memset(fo.raw, 0, sizeof(fo.raw));
 
 #if 0
         std::tm t = {};
@@ -234,8 +241,8 @@ void parsePING(JsonObject root)
 
         /* Fill a free entry if able */
         for (j=0; j < MAX_TRACKING_OBJECTS; j++) {
-          if (Container[j].addr == 0) {
-              // && memcmp(Container[j].raw, EmptyFO.raw, sizeof(EmptyFO.raw)) == 0) {
+          if (Container[j].addr == 0 &&
+             memcmp(Container[j].raw, EmptyFO.raw, sizeof(EmptyFO.raw)) == 0) {
             Container[j] = fo;
             break;
           }
@@ -278,7 +285,7 @@ void parsePING(JsonObject root)
   }
 }
 
-void parseTPV(JsonObject root)
+void parseTPV(JsonObject& root)
 {
   int mode = 0;
 
@@ -335,14 +342,14 @@ void parseTPV(JsonObject root)
   }
 }
 
-void parseD1090(JsonObject root)
+void parseD1090(JsonObject& root)
 {
   dump1090_aircraft_t *aircraft_array;
 
   float var_now = root["now"];
   int var_messages = root["messages"];
 
-  JsonArray aircraft = root["aircraft"];
+  JsonArray& aircraft = root["aircraft"];
 
   int size = aircraft.size();
   time_t timestamp = now();
@@ -381,9 +388,8 @@ void parseD1090(JsonObject root)
           aircraft_array[i].lon != 0.0 &&
           aircraft_array[i].altitude != 0.0) {
 
-        //fo = EmptyFO;
-        EmptyFO(&fo);
-        //memset(fo.raw, 0, sizeof(fo.raw));
+        fo = EmptyFO;
+        memset(fo.raw, 0, sizeof(fo.raw));
 #if 0
         fo.timestamp = (time_t) (var_now - aircraft_array[i].seen_pos);
 #else
@@ -432,8 +438,8 @@ void parseD1090(JsonObject root)
 
         /* Fill a free entry if able */
         for (j=0; j < MAX_TRACKING_OBJECTS; j++) {
-          if (Container[j].addr == 0) {
-              // && memcmp(Container[j].raw, EmptyFO.raw, sizeof(EmptyFO.raw)) == 0) {
+          if (Container[j].addr == 0 &&
+             memcmp(Container[j].raw, EmptyFO.raw, sizeof(EmptyFO.raw)) == 0) {
             Container[j] = fo;
             break;
           }
@@ -476,10 +482,10 @@ void parseD1090(JsonObject root)
   }
 }
 
-void parseRAW(JsonObject root)
+void parseRAW(JsonObject& root)
 {
 
-  JsonArray rawdata = root["rawdata"];
+  JsonArray& rawdata = root["rawdata"];
 
   int size = rawdata.size();
   time_t timestamp = now();
@@ -491,8 +497,7 @@ void parseRAW(JsonObject root)
       size_t data_len = strlen(data);
       if (data_len > 0) {
 
-        //fo = EmptyFO;
-        EmptyFO(&fo);
+        fo = EmptyFO;
 
         if (data_len > 2 * MAX_PKT_SIZE) {
           data_len = 2 * MAX_PKT_SIZE;
@@ -514,8 +519,8 @@ void parseRAW(JsonObject root)
 
         /* Fill a free entry if able */
         for (j=0; j < MAX_TRACKING_OBJECTS; j++) {
-          if (Container[j].addr == 0) {
-               // && memcmp(Container[j].raw, EmptyFO.raw, sizeof(EmptyFO.raw)) == 0) {
+          if (Container[j].addr == 0 &&
+             memcmp(Container[j].raw, EmptyFO.raw, sizeof(EmptyFO.raw)) == 0) {
             Container[j] = fo;
             break;
           }
@@ -540,8 +545,8 @@ void parseRAW(JsonObject root)
       if (memcmp(Container[i].raw, EmptyFO.raw, sizeof(EmptyFO.raw)) != 0) {
         size_t size = RF_Payload_Size(settings->rf_protocol);
         size = size > sizeof(Container[i].raw) ? sizeof(Container[i].raw) : size;
-        char *str = bytes2Hex(Container[i].raw, size);
-        printf("%s\n", str);
+        String str = Bin2Hex(Container[i].raw, size);
+        printf("%s\n", str.c_str());
       }
     }
 #endif
@@ -550,17 +555,12 @@ void parseRAW(JsonObject root)
 }
 #endif /* RASPBERRY_PI */
 
-#if defined(RASPBERRY_PI) || defined(ARDUINO_ARCH_NRF52)
+#if defined(RASPBERRY_PI) || defined(ARDUINO_ARCH_NRF52) || defined(LUCKFOX_LYRA)
 
-#if defined(USE_JSON_SETTINGS)
-
-void parseUISettings(JsonObject root)
+void parseUISettings(JsonObject& root)
 {
-  const char *key;
-
-  key = "units";
-  if (root.containsKey(key)) {
-    JsonVariant units = root[key];
+  JsonVariant units = root["units"];
+  if (units.success()) {
     const char * units_s = units.as<char*>();
     if (!strcmp(units_s,"METRIC")) {
       ui_settings.units = UNITS_METRIC;
@@ -571,9 +571,8 @@ void parseUISettings(JsonObject root)
     }
   }
 
-  key = "zoom";
-  if (root.containsKey(key)) {
-    JsonVariant zoom = root[key];
+  JsonVariant zoom = root["zoom"];
+  if (zoom.success()) {
     const char * zoom_s = zoom.as<char*>();
     if (!strcmp(zoom_s,"LOWEST")) {
       ui_settings.zoom = ZOOM_LOWEST;
@@ -586,9 +585,8 @@ void parseUISettings(JsonObject root)
     }
   }
 #if 0
-  key = "data";
-  if (root.containsKey(key)) {
-    JsonVariant protocol = root[key];
+  JsonVariant protocol = root["data"];
+  if (protocol.success()) {
     const char * protocol_s = protocol.as<char*>();
     if (!strcmp(protocol_s,"NMEA")) {
       ui_settings.protocol = PROTOCOL_NMEA;
@@ -604,9 +602,8 @@ void parseUISettings(JsonObject root)
   }
 #endif
 
-  key = "rotate";
-  if (root.containsKey(key)) {
-    JsonVariant rotate = root[key];
+  JsonVariant rotate = root["rotate"];
+  if (rotate.success()) {
     const char * rotate_s = rotate.as<char*>();
     if (!strcmp(rotate_s,"0")) {
       ui_settings.rotate = ROTATE_0;
@@ -619,9 +616,8 @@ void parseUISettings(JsonObject root)
     }
   }
 
-  key = "orientation";
-  if (root.containsKey(key)) {
-    JsonVariant orientation = root[key];
+  JsonVariant orientation = root["orientation"];
+  if (orientation.success()) {
     const char * orientation_s = orientation.as<char*>();
     if (!strcmp(orientation_s,"TRACK")) {
       ui_settings.orientation = DIRECTION_TRACK_UP;
@@ -630,9 +626,8 @@ void parseUISettings(JsonObject root)
     }
   }
 
-  key = "vmode";
-  if (root.containsKey(key)) {
-    JsonVariant vmode = root[key];
+  JsonVariant vmode = root["vmode"];
+  if (vmode.success()) {
     const char * vmode_s = vmode.as<char*>();
     if (!strcmp(vmode_s,"STATUS")) {
       ui_settings.vmode = VIEW_MODE_STATUS;
@@ -644,12 +639,13 @@ void parseUISettings(JsonObject root)
       ui_settings.vmode = VIEW_MODE_BARO;
     } else if (!strcmp(vmode_s,"TIME")) {
       ui_settings.vmode = VIEW_MODE_TIME;
+    } else if (!strcmp(vmode_s,"WIND")) {
+      ui_settings.vmode = VIEW_MODE_WIND;
     }
   }
 
-  key = "aghost";
-  if (root.containsKey(key)) {
-    JsonVariant aghost = root[key];
+  JsonVariant aghost = root["aghost"];
+  if (aghost.success()) {
     const char * aghost_s = aghost.as<char*>();
     if (!strcmp(aghost_s,"OFF")) {
       ui_settings.aghost = ANTI_GHOSTING_OFF;
@@ -662,9 +658,8 @@ void parseUISettings(JsonObject root)
     }
   }
 
-  key = "filter";
-  if (root.containsKey(key)) {
-    JsonVariant filter = root[key];
+  JsonVariant filter = root["filter"];
+  if (filter.success()) {
     const char * filter_s = filter.as<char*>();
     if (!strcmp(filter_s,"OFF")) {
       ui_settings.filter = TRAFFIC_FILTER_OFF;
@@ -675,21 +670,23 @@ void parseUISettings(JsonObject root)
     }
   }
 
-  key = "team";
-  if (root.containsKey(key)) {
-    JsonVariant team = root[key];
+  JsonVariant team = root["team"];
+  if (team.success()) {
     uint32_t team_32 = team.as<unsigned int>();
     ui_settings.team = team_32;
   }
 }
+#endif /* RASPBERRY_PI || ARDUINO_ARCH_NRF52 */
 
-void parseSettings(JsonObject root)
+#if defined(RASPBERRY_PI)        || defined(ARDUINO_ARCH_NRF52)  || \
+    defined(ARDUINO_ARCH_RP2040) || defined(ARDUINO_ARCH_RP2350) || \
+    defined(ARDUINO_ARCH_ESP32)  || defined(LUCKFOX_LYRA)        || \
+    defined(ARDUINO_ARCH_STM32)  || defined(ARDUINO_ARCH_NRF54L15CLEAN)
+
+void parseSettings(JsonObject& root)
 {
-  const char *key;
-
-  key = "mode";
-  if (root.containsKey(key)) {
-    JsonVariant mode = root[key];
+  JsonVariant mode = root["mode"];
+  if (mode.success()) {
     const char * mode_s = mode.as<char*>();
     if (!strcmp(mode_s,"NORMAL")) {
       eeprom_block.field.settings.mode = SOFTRF_MODE_NORMAL;
@@ -702,9 +699,8 @@ void parseSettings(JsonObject root)
     }
   }
 
-  key = "protocol";
-  if (root.containsKey(key)) {
-    JsonVariant protocol = root[key];
+  JsonVariant protocol = root["protocol"];
+  if (protocol.success()) {
     const char * protocol_s = protocol.as<char*>();
     if (!strcmp(protocol_s,"LEGACY")) {
       eeprom_block.field.settings.rf_protocol = RF_PROTOCOL_LEGACY;
@@ -712,20 +708,49 @@ void parseSettings(JsonObject root)
       eeprom_block.field.settings.rf_protocol = RF_PROTOCOL_OGNTP;
     } else if (!strcmp(protocol_s,"P3I")) {
       eeprom_block.field.settings.rf_protocol = RF_PROTOCOL_P3I;
+#if defined(SOFTRF_ENABLE_PAW)
+    } else if (!strcmp(protocol_s,"PAW")) {
+      eeprom_block.field.settings.rf_protocol = RF_PROTOCOL_PAW;
+#endif
     } else if (!strcmp(protocol_s,"FANET")) {
       eeprom_block.field.settings.rf_protocol = RF_PROTOCOL_FANET;
     } else if (!strcmp(protocol_s,"UAT")) {
       eeprom_block.field.settings.rf_protocol = RF_PROTOCOL_ADSB_UAT;
+    } else if (!strcmp(protocol_s,"ADS-B")) {
+      eeprom_block.field.settings.rf_protocol = RF_PROTOCOL_ADSB_1090;
+    } else if (!strcmp(protocol_s,"APRS") || !strcmp(protocol_s,"PROL")) {
+      eeprom_block.field.settings.rf_protocol = RF_PROTOCOL_APRS;
+    } else if (!strcmp(protocol_s,"ADS-L")) {
+      eeprom_block.field.settings.rf_protocol = RF_PROTOCOL_ADSL_860;
     }
   }
 
-  key = "band";
-  if (root.containsKey(key)) {
-    JsonVariant band = root[key];
+#if defined(SOFTRF_ENABLE_PAW)
+  JsonVariant alternate = root["alt_protocol"];
+  if (alternate.success()) {
+    const char *name = alternate.as<char*>();
+    if (!strcmp(name, "NONE")) {
+      eeprom_block.field.settings.alt_rf_protocol = RF_MULTI_DISABLED;
+    } else if (!strcmp(name, "LEGACY")) {
+      eeprom_block.field.settings.alt_rf_protocol = RF_PROTOCOL_LEGACY;
+    } else if (!strcmp(name, "OGNTP")) {
+      eeprom_block.field.settings.alt_rf_protocol = RF_PROTOCOL_OGNTP;
+    } else if (!strcmp(name, "ADS-L")) {
+      eeprom_block.field.settings.alt_rf_protocol = RF_PROTOCOL_ADSL_860;
+    } else if (!strcmp(name, "FANET")) {
+      eeprom_block.field.settings.alt_rf_protocol = RF_PROTOCOL_FANET;
+    } else if (!strcmp(name, "PAW")) {
+      eeprom_block.field.settings.alt_rf_protocol = RF_PROTOCOL_PAW;
+    } else {
+      Serial.println(F("ERROR: unknown alternate RF protocol"));
+    }
+  }
+#endif
+
+  JsonVariant band = root["band"];
+  if (band.success()) {
     const char * band_s = band.as<char*>();
-    if (!strcmp(band_s,"AUTO")) {
-      eeprom_block.field.settings.band = RF_BAND_AUTO;
-    } else if (!strcmp(band_s,"EU")) {
+    if (!strcmp(band_s,"EU")) {
       eeprom_block.field.settings.band = RF_BAND_EU;
     } else if (!strcmp(band_s,"US")) {
       eeprom_block.field.settings.band = RF_BAND_US;
@@ -737,8 +762,6 @@ void parseSettings(JsonObject root)
       eeprom_block.field.settings.band = RF_BAND_RU;
     } else if (!strcmp(band_s,"CN")) {
       eeprom_block.field.settings.band = RF_BAND_CN;
-    } else if (!strcmp(band_s,"UK")) {
-      eeprom_block.field.settings.band = RF_BAND_UK;
     } else if (!strcmp(band_s,"IN")) {
       eeprom_block.field.settings.band = RF_BAND_IN;
     } else if (!strcmp(band_s,"IL")) {
@@ -748,9 +771,8 @@ void parseSettings(JsonObject root)
     }
   }
 
-  key = "aircraft_type";
-  if (root.containsKey(key)) {
-    JsonVariant aircraft_type = root[key];
+  JsonVariant aircraft_type = root["aircraft_type"];
+  if (aircraft_type.success()) {
     const char * aircraft_type_s = aircraft_type.as<char*>();
     if (!strcmp(aircraft_type_s,"GLIDER")) {
       eeprom_block.field.settings.aircraft_type = AIRCRAFT_TYPE_GLIDER;
@@ -758,6 +780,8 @@ void parseSettings(JsonObject root)
       eeprom_block.field.settings.aircraft_type = AIRCRAFT_TYPE_TOWPLANE;
     } else if (!strcmp(aircraft_type_s,"POWERED")) {
       eeprom_block.field.settings.aircraft_type = AIRCRAFT_TYPE_POWERED;
+    } else if (!strcmp(aircraft_type_s,"JET")) {
+      eeprom_block.field.settings.aircraft_type = AIRCRAFT_TYPE_JET;
     } else if (!strcmp(aircraft_type_s,"HELICOPTER")) {
       eeprom_block.field.settings.aircraft_type = AIRCRAFT_TYPE_HELICOPTER;
     } else if (!strcmp(aircraft_type_s,"UAV")) {
@@ -766,6 +790,8 @@ void parseSettings(JsonObject root)
       eeprom_block.field.settings.aircraft_type = AIRCRAFT_TYPE_HANGGLIDER;
     } else if (!strcmp(aircraft_type_s,"PARAGLIDER")) {
       eeprom_block.field.settings.aircraft_type = AIRCRAFT_TYPE_PARAGLIDER;
+    } else if (!strcmp(aircraft_type_s,"PARACHUTE")) {
+      eeprom_block.field.settings.aircraft_type = AIRCRAFT_TYPE_PARACHUTE;
     } else if (!strcmp(aircraft_type_s,"BALLOON")) {
       eeprom_block.field.settings.aircraft_type = AIRCRAFT_TYPE_BALLOON;
     } else if (!strcmp(aircraft_type_s,"STATIC")) {
@@ -773,9 +799,8 @@ void parseSettings(JsonObject root)
     }
   }
 
-  key = "alarm";
-  if (root.containsKey(key)) {
-    JsonVariant alarm = root[key];
+  JsonVariant alarm = root["alarm"];
+  if (alarm.success()) {
     const char * alarm_s = alarm.as<char*>();
     if (!strcmp(alarm_s,"NONE")) {
       eeprom_block.field.settings.alarm = TRAFFIC_ALARM_NONE;
@@ -783,12 +808,15 @@ void parseSettings(JsonObject root)
       eeprom_block.field.settings.alarm = TRAFFIC_ALARM_DISTANCE;
     } else if (!strcmp(alarm_s,"VECTOR")) {
       eeprom_block.field.settings.alarm = TRAFFIC_ALARM_VECTOR;
+    } else if (!strcmp(alarm_s,"PG_HILL")) {
+      eeprom_block.field.settings.alarm = TRAFFIC_ALARM_PG_HILL;
+    } else if (!strcmp(alarm_s,"PG_NONE")) {
+      eeprom_block.field.settings.alarm = TRAFFIC_ALARM_PG_NONE;
     }
   }
 
-  key = "txpower";
-  if (root.containsKey(key)) {
-    JsonVariant txpower = root[key];
+  JsonVariant txpower = root["txpower"];
+  if (txpower.success()) {
     const char * txpower_s = txpower.as<char*>();
     if (!strcmp(txpower_s,"FULL")) {
       eeprom_block.field.settings.txpower = RF_TX_POWER_FULL;
@@ -799,9 +827,8 @@ void parseSettings(JsonObject root)
     }
   }
 
-  key = "volume";
-  if (root.containsKey(key)) {
-    JsonVariant volume = root[key];
+  JsonVariant volume = root["volume"];
+  if (volume.success()) {
     const char * volume_s = volume.as<char*>();
     if (!strcmp(volume_s,"FULL")) {
       eeprom_block.field.settings.volume = BUZZER_VOLUME_FULL;
@@ -812,9 +839,8 @@ void parseSettings(JsonObject root)
     }
   }
 
-  key = "pointer";
-  if (root.containsKey(key)) {
-    JsonVariant pointer = root[key];
+  JsonVariant pointer = root["pointer"];
+  if (pointer.success()) {
     const char * pointer_s = pointer.as<char*>();
     if (!strcmp(pointer_s,"TRACK")) {
       eeprom_block.field.settings.pointer = DIRECTION_TRACK_UP;
@@ -825,54 +851,62 @@ void parseSettings(JsonObject root)
     }
   }
 
-  key = "nmea";
-  if (root.containsKey(key)) {
-    JsonVariant nmea_g = root[key]["gnss"];
+  JsonVariant nmea_g = root["nmea"]["gnss"];
+  if (nmea_g.success()) {
     eeprom_block.field.settings.nmea_g = nmea_g.as<bool>();
-    JsonVariant nmea_p = root[key]["private"];
+  }
+
+  JsonVariant nmea_p = root["nmea"]["private"];
+  if (nmea_p.success()) {
     eeprom_block.field.settings.nmea_p = nmea_p.as<bool>();
-    JsonVariant nmea_t = root[key]["traffic"];
-    eeprom_block.field.settings.nmea_t = nmea_t.as<bool>();
-    JsonVariant nmea_s = root[key]["sensors"];
+  }
+
+  JsonVariant nmea_l = root["nmea"]["legacy"];
+  if (nmea_l.success()) {
+    eeprom_block.field.settings.nmea_l = nmea_l.as<bool>();
+  }
+
+  JsonVariant nmea_s = root["nmea"]["sensors"];
+  if (nmea_s.success()) {
     eeprom_block.field.settings.nmea_s = nmea_s.as<bool>();
-    JsonVariant nmea_out = root[key]["output"];
+  }
+
+  JsonVariant nmea_out = root["nmea"]["output"];
+  if (nmea_out.success()) {
     const char * nmea_out_s = nmea_out.as<char*>();
     if (!strcmp(nmea_out_s,"OFF")) {
-      eeprom_block.field.settings.nmea_out = DEST_NONE;
+      eeprom_block.field.settings.nmea_out = NMEA_OFF;
     } else if (!strcmp(nmea_out_s,"UART")) {
-      eeprom_block.field.settings.nmea_out = DEST_UART;
+      eeprom_block.field.settings.nmea_out = NMEA_UART;
     } else if (!strcmp(nmea_out_s,"UDP")) {
-      eeprom_block.field.settings.nmea_out = DEST_UDP;
+      eeprom_block.field.settings.nmea_out = NMEA_UDP;
     }
   }
 
-  key = "gdl90";
-  if (root.containsKey(key)) {
-    JsonVariant gdl90 = root[key];
+  JsonVariant gdl90 = root["gdl90"];
+  if (gdl90.success()) {
     const char * gdl90_s = gdl90.as<char*>();
     if (!strcmp(gdl90_s,"OFF")) {
-      eeprom_block.field.settings.gdl90 = DEST_NONE;
+      eeprom_block.field.settings.gdl90 = GDL90_OFF;
     } else if (!strcmp(gdl90_s,"UART")) {
-      eeprom_block.field.settings.gdl90 = DEST_UART;
+      eeprom_block.field.settings.gdl90 = GDL90_UART;
     } else if (!strcmp(gdl90_s,"UDP")) {
-      eeprom_block.field.settings.gdl90 = DEST_UDP;
+      eeprom_block.field.settings.gdl90 = GDL90_UDP;
     }
   }
 
-  key = "d1090";
-  if (root.containsKey(key)) {
-    JsonVariant d1090 = root[key];
+  JsonVariant d1090 = root["d1090"];
+  if (d1090.success()) {
     const char * d1090_s = d1090.as<char*>();
     if (!strcmp(d1090_s,"OFF")) {
-      eeprom_block.field.settings.d1090 = DEST_NONE;
+      eeprom_block.field.settings.d1090 = D1090_OFF;
     } else if (!strcmp(d1090_s,"UART")) {
-      eeprom_block.field.settings.d1090 = DEST_UART;
+      eeprom_block.field.settings.d1090 = D1090_UART;
     }
   }
 
-  key = "json";
-  if (root.containsKey(key)) {
-    JsonVariant json = root[key];
+  JsonVariant json = root["json"];
+  if (json.success()) {
     const char * json_s = json.as<char*>();
     if (!strcmp(json_s,"OFF")) {
       eeprom_block.field.settings.json = JSON_OFF;
@@ -881,21 +915,18 @@ void parseSettings(JsonObject root)
     }
   }
 
-  key = "stealth";
-  if (root.containsKey(key)) {
-    JsonVariant stealth = root[key];
+  JsonVariant stealth = root["stealth"];
+  if (stealth.success()) {
     eeprom_block.field.settings.stealth = stealth.as<bool>();
   }
 
-  key = "no_track";
-  if (root.containsKey(key)) {
-    JsonVariant no_track = root[key];
+  JsonVariant no_track = root["no_track"];
+  if (no_track.success()) {
     eeprom_block.field.settings.no_track = no_track.as<bool>();
   }
 
-  key = "fcor";
-  if (root.containsKey(key)) {
-    JsonVariant fcor = root[key];
+  JsonVariant fcor = root["fcor"];
+  if (fcor.success()) {
     int fc = fcor.as<signed int>();
     if (fc > 30) {
       fc = 30;
@@ -904,15 +935,12 @@ void parseSettings(JsonObject root)
     };
     eeprom_block.field.settings.freq_corr = fc;
   }
-
 #if defined(USE_OGN_ENCRYPTION)
-  key = "igc_key";
-  if (root.containsKey(key)) {
-    JsonVariant igc_keys = root[key];
-
+  JsonVariant key = root["igc_key"];
+  if (key.success()) {
     char buf[32 + 1];
 
-    const char *key_s = igc_keys.as<char*>();
+    const char *key_s = key.as<char*>();
     strncpy(buf, key_s, sizeof(buf));
 
     eeprom_block.field.settings.igc_key[3] = strtoul(buf + 24, NULL, 16);
@@ -926,6 +954,4 @@ void parseSettings(JsonObject root)
 #endif
 }
 
-#endif // USE_JSON_SETTINGS
-
-#endif /* RASPBERRY_PI || ARDUINO_ARCH_NRF52 */
+#endif /* RASPBERRY_PI || ARDUINO_ARCH_NRF52 || ..._RP2040 || ..._ESP32 */

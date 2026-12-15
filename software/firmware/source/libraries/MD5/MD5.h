@@ -20,16 +20,14 @@
  * <scott@macvicar.net>
  */
 
-// modified to avoid malloc - the MD5_CTX structure is allocated in the outside world
-
 #ifndef MD5_h
 #define MD5_h
 
 #include "Arduino.h"
 #include <string.h>
 
-//namespace MD5
-//{
+namespace MD5
+{
 	typedef unsigned long MD5_u32plus;
 
 	typedef struct {
@@ -37,24 +35,21 @@
 		MD5_u32plus a, b, c, d;
 		unsigned char buffer[64];
 		MD5_u32plus block[16];
-		unsigned char hash[16];
-		char digest[33];
 	} MD5_CTX;
 
 	class MD5
 	{
 	public:
 		MD5();
-		static unsigned char* make_hash(MD5_CTX *ctxBuf, const char *arg);
-		static unsigned char* make_hash(MD5_CTX *ctxBuf, const char *arg, size_t size);
-		static char* make_digest(MD5_CTX *ctxBuf);
-		static const void *body(MD5_CTX *ctxBuf, const void *data, size_t size);
-		static void MD5Init(MD5_CTX *ctxBuf);
-		static void MD5Initialize(MD5_CTX *ctxBuf,
-		    const MD5_u32plus a, const MD5_u32plus b, const MD5_u32plus c, const MD5_u32plus d);
-		static void MD5Update(MD5_CTX *ctxBuf, const void *data, size_t size);
-		static void MD5Final(MD5_CTX *ctxBuf);
+		static unsigned char* make_hash(char *arg);
+		static unsigned char* make_hash(char *arg,size_t size);
+		static char* make_digest(const unsigned char *digest, int len);
+		static const void *body(void *ctxBuf, const void *data, size_t size);
+		static void MD5Init(void *ctxBuf);
+		static void MD5Initialize(void *ctxBuf, const MD5_u32plus a,const MD5_u32plus b,const MD5_u32plus c,const MD5_u32plus d);
+		static void MD5Final(unsigned char *result, void *ctxBuf);
+		static void MD5Update(void *ctxBuf, const void *data, size_t size);
 	};
-//}
+}
 
 #endif

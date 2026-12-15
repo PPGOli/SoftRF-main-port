@@ -1,64 +1,133 @@
 # Release notes
 
-## revision MB07
+## revision 0.14
+
+### New features
+
+One more of [hardware platforms](https://github.com/lyusupov/SoftRF#by-processing-unit) (SoCs) that the **SkyView** technology is able to operate on:
+* Raspberry Pi Foundation [**RP2350**](https://en.wikipedia.org/wiki/RP2350) &nbsp; - dual _ARM [Cortex-M33](https://en.wikipedia.org/wiki/ARM_Cortex-M33) cores_ and/or _Hazard3 [RISC-V](https://en.wikipedia.org/wiki/RISC-V) cores_
+
+### Raspberry Pi RP2350
+
+* very first Release of [**SkyView Pico**](https://github.com/lyusupov/SoftRF/wiki/SkyView-Pico) for RP2350
+* base component: **Raspberry Pico 2W** ![](https://github.com/lyusupov/SoftRF/raw/master/documents/images/new-icon.jpg)
+
+<img src="https://github.com/lyusupov/SoftRF/raw/master/documents/images/skyview-57.jpg" width="500">
+
+### Known issues and limitations
+
+* same that previous 0.13 release has
+
+> [!IMPORTANT]
+> Release 0.14 firmware **binaries are available for RP2350** target only.<br>
+> Users of other hardware platforms should stay on Release 0.13 because no changes were made to the software except a few that are RP2350 specific ones.
+
+<br>
+
+## revision 0.13
+
+### New features
+
+Three more of [hardware platforms](https://github.com/lyusupov/SoftRF#by-processing-unit) (SoCs) that the **SkyView** technology is able to operate on:
+* Raspberry Pi Foundation [**RP2040**](https://en.wikipedia.org/wiki/RP2040) &nbsp; - dual _ARM [Cortex-M0+](https://en.wikipedia.org/wiki/ARM_Cortex-M#Cortex-M0+) cores @ 133 MHz_
+* Espressif &nbsp; &nbsp; &nbsp;  &nbsp; &nbsp; &nbsp; &nbsp; &nbsp; &nbsp; &nbsp; &nbsp; &nbsp; [ESP32-**S3**](https://en.wikipedia.org/wiki/ESP32#ESP32-S3)&nbsp; - dual-core Xtensa LX7 with 2.4 GHz radio
+* Espressif &nbsp; &nbsp; &nbsp;  &nbsp; &nbsp; &nbsp; &nbsp; &nbsp; &nbsp; &nbsp; &nbsp; &nbsp; [ESP32-**C3**](https://en.wikipedia.org/wiki/ESP32#ESP32-C3)&nbsp; - single [RISC-V](https://en.wikipedia.org/wiki/RISC-V) core with 2.4 GHz radio
+
+### Raspberry Pi RP2040
+
+* very first Release of [**SkyView Pico**](https://github.com/lyusupov/SoftRF/wiki/SkyView-Pico) for RP2040 ![](https://github.com/lyusupov/SoftRF/raw/master/documents/images/new-icon.jpg)
+* base component: [**Raspberry Pico W**](https://s.click.aliexpress.com/e/_DD36aMv) ![](https://github.com/lyusupov/SoftRF/raw/master/documents/images/new-icon.jpg)
+
+![](https://github.com/lyusupov/SoftRF/raw/master/documents/images/skyview-47.jpg)
+
+### Espressif ESP32-S3
+
+* very first Release of [**SkyView Pico**](https://github.com/lyusupov/SoftRF/wiki/SkyView-Pico#alternative-hardware-option) for ESP32-S3 ![](https://github.com/lyusupov/SoftRF/raw/master/documents/images/new-icon.jpg)
+* base component: [**Banana PicoW-S3**](https://s.click.aliexpress.com/e/_DFRHYMN) ![](https://github.com/lyusupov/SoftRF/raw/master/documents/images/new-icon.jpg)
+
+![](https://github.com/lyusupov/SoftRF/raw/master/documents/images/skyview-56.jpg)
 
 ### Major improvements
 
-Fixed bugs in rotation of radar view.
-Updated ogn.cdb in March, 2025.
+#### Common
 
-
-## revision MB05
-
-### Major improvements
-
-Switched from SQLITE to CDB format for aircrafts database (only OGN suppported).
-Data folder includes ogn.cdb from January 28, 2023.
-Fixed bug in voice settings.
-
-
-## revision MB03
-
-### Major improvements
-
-Corrected handling of this aircraft's time stamp, which affects voice notifications.
-
-
-## revision MB02
-
-### Major improvements
-
-Corrected Bluetooth code, based on SoftRF v1.2, now works.
-
-
-## revision MB01b
-
-### Major improvements
+* GxEPD2 driver for GDEY027T91 e-Paper display
+* an option to show aircraft type (class) in 'Text View' mode
+* screen rotation feature
+* Screen Saver feature _(backported from Badge)_
+* print version number on boot screen
+* indicate on e-paper display when battery voltage value is not available
+* print connection settings into boot console
+* let UART to be default input across all the platforms
+* a fix for #139
 
 #### ESP32
 
-This version, by Moshe Braner, Dec. 22, 2022
+* builds with either Arduino Core **1.0.5** or Arduino Core **2.0.9**
+* swap Up and Down buttons when screen is rotated at 180 degrees
+* add the MODE button state guard upon shutdown
+* update of EPD detect logic
 
-Skyview gives voice notifications about nearby traffic.  The original version behaves as follows: as soon as another aircraft (with a compatible device transmitting) gets closer than 10 km from this aircraft, a voice notification announces it's relative position (bearing, distance and altitude).  After that, no further notifications are given about the same aircraft, unless it travels out of range and later comes back.
+#### ESP32-S2
 
-Thus, you may get an audio notification about an aircraft that is sort-of-close but not a danger yet, then you'll get a notification about some other aircraft that is sort-of-close (even if 2000 feet above you?), and meanwhile the first aircraft may be approaching closer in a dangerous way but you won't hear about it.
+* made build possible for ESP32-S2 target
 
-Moreover, the voice notifications were only based on PFLAA sentences from FLARM or SoftRF, and not the PFLAU sentences.  But the latter are supposed to be the primary collision warnings, and there is no guarantee that the same aircraft will also be reported in a PFLAA sentence.
+#### ESP32-C3
 
-I revised the behavior as follows:  Based on the "alarm level" for each reported aircraft, which is included in those "sentences", a voice warning is given about the aircraft that is at the highest alarm level.  (There are 3 levels, predicting a possible collision within 0-8, 9-12, and 13-19 seconds - reporting in Skyview may be a second or two later than when these were computed.)  If there are two aircraft at the same highest level, the closer one is chosen.  Once a warning is given about an aircraft, no further warnings are given at the same alarm level.  But if the aircraft's alarm level increases, or if it first decreases and then increases to what it was before, then another warning is given about the same aircraft.
+* made build possible for ESP32-C3 target
+* bringup on ESP32-C3 target is complete
 
-These voice warnings are given based on both PFLAU and PFLAA sentences.
+#### ESP32-S3
 
-As a secondary feature, only when there are no aircraft around that are considered a collision danger (to avoid distraction), voice traffic advisories are given about other aircraft when they first get closer than 6 km (about 4 miles) from this aircraft.  After that, no further notifications are given about the same aircraft, unless its signal is lost and regained, or if it goes outside of that threshold and then returns.  Also, if that aircraft is later deemed to be a collision danger, the warning messages are given as explained above.
+* aircrafts database with USB mass storage interface
+* support for Waveshare UPS-B voltage monitor
+* PDM audio output over I2S0
+* use of an audio library
+* make the V2 version of Waveshare e-Paper Pico adapter to be the default one for ESP32-S3 targets
+* status LED logic
+* few more SkyView boot log messages
+* wake SkyView up by RTC GPIO input signal
+<!-- * make CS4344 external I2S DAC _(Waveshare Pico-Audio Rev. 2.1)_ to be default one for SkyView Pico -->
 
-In addition, I made the following further changes:
-* Collision danger voice warnings are short, e.g., "danger, 3 o'clock, high".
-* Traffic advisories are longer, e.g., "traffic, 3 o'clock, 2 miles, 500 feet above".
-* Collision danger voice warnings are given in a female voice speaking rapidly.
-* Traffic advisories are given in a male voice speaking more slowly.
-* Reduced the volume of the advisories 6dB to make it about level with the female voice.
-* The settings now only allow voice on or off, no choice of voices - see above.
+#### RP2040
 
+* FATFS support for settings (JSON) and aircrafts data (uCDB)
+* basic USB I/O operations
+* PIO USB CDC Host function
+* Bluetooth SPP 'master' role
+* HM-10 compatible Bluetooth LE 'central' role
+* support for 'version 2' of Waveshare e-paper adapter _(has GDEY027T91 display)_
+* made the SkyView compatible with HC-05 BT SPP data source
+* fix for EPD detect logic
+* support for Waveshare UPS-B voltage monitor
+* PWM audio output
+* make the V2 version of Waveshare e-Paper Pico adapter to be the default one for RP2040 targets
+* activate Wi-Fi power saving feature
+* status LED logic
+* remap of 'Mode' button from left to center
+<!-- * cleanup of SkyView I2S audio logic -->
+
+#### BCM283X
+
+* support for Waveshare 2.7 inch e-Paper HAT V2 adapter _(uses GDEY027T91 display)_
+
+### Known issues and limitations
+
+* same that previous 0.12 release has, **plus**
+* **RP2040:** new PIO USB Host feature is a kind of fragile and may cause issues when Wi-Fi or Bluetooth is active. When USB is your primary connection method - activate Wi-Fi 'power saving' feature to disable the Wi-Fi while it is not in use. When you use Wi-Fi or Bluetooth as a primary connection method - do NOT connect any device to the RP2040 PIO USB port ;
+* **ESP32-S3**: picture on the GDEY027T91 display may partially loose contrast after a sequence of screen updates. One should consider to activate [e-Paper 'ghosts' removal](https://github.com/lyusupov/SoftRF/wiki/SkyView-settings#e-paper-ghosts-removal) feature as a workaround.
+
+### Flashing instructions
+
+&nbsp;&nbsp;&nbsp;&nbsp;**ESP32:**<br>
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;'[Web Update](https://github.com/lyusupov/SoftRF/wiki/Firmware-update-%28Web-method%29#esp32)' method should work just fine when you are updating from **Regular** 0.12.<br>
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;In case of troubles - use generic ('cable') method instead. Follow **Step 1** and **Step 2** of this [**Quick start**](https://github.com/lyusupov/SoftRF/wiki/SkyView.-Quick-start) guidance.<br>
+&nbsp;&nbsp;&nbsp;&nbsp;**RP2040:**<br>
+&nbsp;&nbsp;&nbsp;&nbsp;**ESP32-S3:**<br>
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;Both RP2040 and ESP32-S3 platforms can do firmware update over USB connection when the firmware binary is in UF2 format.<br>
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;Follow **SkyView Pico** firmware installation procedure as explained on [this page](https://github.com/lyusupov/SoftRF/wiki/SkyView-Pico.-Quick-start).<br>
+
+<br>
 
 ## revision 0.12
 

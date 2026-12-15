@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2011-2025 Bill Greiman
+ * Copyright (c) 2011-2022 Bill Greiman
  * This file is part of the SdFat library for SD memory cards.
  *
  * MIT License
@@ -22,11 +22,12 @@
  * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
  * DEALINGS IN THE SOFTWARE.
  */
-/**
+ /**
  * \file
  * \brief Minimal AVR Serial driver.
  */
-#pragma once
+#ifndef MinimumSerial_h
+#define MinimumSerial_h
 #include "common/SysCall.h"
 //==============================================================================
 /**
@@ -36,7 +37,7 @@
 class MinimumSerial : public print_t {
  public:
   /** \return true for hardware serial */
-  operator bool() { return true; }
+  operator bool() {return true;}
   /**
    * \return one if data is available.
    */
@@ -60,6 +61,7 @@ class MinimumSerial : public print_t {
    * \param[in] b byte to write.
    * \return 1
    */
-  size_t write(uint8_t b) override;
+  size_t write(uint8_t b);
   using print_t::write;
 };
+#endif  // MinimumSerial_h

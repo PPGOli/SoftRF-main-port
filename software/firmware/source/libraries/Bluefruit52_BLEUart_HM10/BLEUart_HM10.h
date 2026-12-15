@@ -38,7 +38,13 @@
 #define BLEUART_HM10_H_
 
 #include "bluefruit_common.h"
+
+#if defined(ARDUINO_ARCH_NRF52)
 #include "utility/adafruit_fifo.h"
+#endif /* ARDUINO_ARCH_NRF52 */
+#if defined(ARDUINO_ARCH_NRF54L15CLEAN)
+#include "adafruit_fifo.h"
+#endif /* ARDUINO_ARCH_NRF54L15CLEAN */
 
 #include "BLECharacteristic.h"
 #include "BLEService.h"
@@ -47,9 +53,6 @@
 #define BLE_UART_HM10_DEFAULT_TX_FIFO_DEPTH   1024
 
 #define BLE_MAX_WRITE_CHUNK_SIZE              20
-
-extern const uint8_t BLEUART_HM10_UUID_SERVICE[];
-extern const uint8_t BLEUART_HM10_UUID_CHR_RW[];
 
 class BLEUart_HM10 : public BLEService, public Stream
 {

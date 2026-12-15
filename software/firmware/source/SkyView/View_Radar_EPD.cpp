@@ -1,6 +1,6 @@
 /*
  * View_Radar_EPD.cpp
- * Copyright (C) 2019-2021 Linar Yusupov
+ * Copyright (C) 2019-2026 Linar Yusupov
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -16,9 +16,6 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
-// this version follows
-//   https://github.com/nbonniere/SoftRF/tree/master/software/firmware/source/SkyView
-
 #include "EPDHelper.h"
 
 #include <Fonts/Picopixel.h>
@@ -28,9 +25,6 @@
 #include <Fonts/FreeMonoBold18pt7b.h>
 
 #include <TimeLib.h>
-#include <math.h>
-#define D2R (3.141593f/180.0f)
-#define R2D (180.0f/3.141593f)
 
 #include "TrafficHelper.h"
 #include "BatteryHelper.h"
@@ -46,31 +40,6 @@ static navbox_t navbox3;
 static navbox_t navbox4;
 
 static int EPD_zoom = ZOOM_MEDIUM;
-
-#define ICON_AIRPLANE
-
-#if defined(ICON_AIRPLANE)
-//#define ICON_AIRPLANE_POINTS 6
-//const int16_t epd_Airplane[ICON_AIRPLANE_POINTS][2] = {{0,-4},{0,10},{-8,0},{8,0},{-3,8},{3,8}};
-#define ICON_AIRPLANE_POINTS 12
-const float epd_Airplane[ICON_AIRPLANE_POINTS][2] = {{0,-4},{0,10},{-8,0},{9,0},{-3,8},{4,8},{1,-4},{1,10},{-10,1},{11,1},{-2,9},{3,9}};
-#else  //ICON_AIRPLANE
-#define ICON_ARROW_POINTS 4
-const float epd_Arrow[ICON_ARROW_POINTS][2] = {{-6,5},{0,-6},{6,5},{0,2}};
-#endif //ICON_AIRPLANE
-#define ICON_TARGETS_POINTS 5
-const float epd_Target[ICON_TARGETS_POINTS][2] = {{4,4},{0,-6},{-4,4},{-5,-3},{0,2}};
-
-#define MAX_DRAW_POINTS 12
-
-// 2D rotation
-void EPD_2D_Rotate(float &tX, float &tY, float tCos, float tSin)
-{
-    float tTemp;
-    tTemp = tX * tCos - tY * tSin;
-    tY = tX * tSin + tY *  tCos;
-    tX = tTemp;
-}
 
 static void EPD_Draw_NavBoxes()
 {
@@ -149,21 +118,25 @@ static void EPD_Draw_NavBoxes()
     display->setCursor(navbox3.x + 10, navbox3.y + 30);
 
     if (settings->units == UNITS_METRIC || settings->units == UNITS_MIXED) {
-      display->print(navbox3.value == ZOOM_LOWEST ? "10 KM" :
-                     navbox3.value == ZOOM_LOW    ? " 5 KM" :
-                     navbox3.value == ZOOM_MEDIUM ? " 2 KM" :
-                     navbox3.value == ZOOM_HIGH   ? " 1 KM" : "");
+      display->print(navbox3.value == ZOOM_LOWEST ? "20 KM" :
+                     navbox3.value == ZOOM_LOW    ? "10 KM" :
+                     navbox3.value == ZOOM_MEDIUM ? " 4 KM" :
+                     navbox3.value == ZOOM_HIGH   ? " 2 KM" : "");
     } else {
-      display->print(navbox3.value == ZOOM_LOWEST ? " 5 NM" :
-                     navbox3.value == ZOOM_LOW    ? "2.5NM" :
-                     navbox3.value == ZOOM_MEDIUM ? " 1 NM" :
-                     navbox3.value == ZOOM_HIGH   ? "0.5NM" : "");
+      display->print(navbox3.value == ZOOM_LOWEST ? "10 NM" :
+                     navbox3.value == ZOOM_LOW    ? " 5 NM" :
+                     navbox3.value == ZOOM_MEDIUM ? " 2 NM" :
+                     navbox3.value == ZOOM_HIGH   ? " 1 NM" : "");
     }
 
     display->setFont(&FreeMonoBold18pt7b);
 
     display->setCursor(navbox4.x + 15, navbox4.y + 32);
-    display->print((float) navbox4.value / 10);
+    if (navbox4.value) {
+      display->print((float) navbox4.value / 10);
+    } else {
+      display->print("N.A");
+    }
   }
 }
 
@@ -210,11 +183,12 @@ static void EPD_Draw_Radar()
 {
   int16_t  tbx, tby;
   uint16_t tbw, tbh;
-  int16_t x;
-  int16_t y;
+  uint16_t x;
+  uint16_t y;
   char cog_text[6];
-  float range;      /* distance at edge of radar display */
-  int16_t scale;  
+
+  /* divider is a half of full scale */
+  int32_t divider = 2000; 
 
   display->setFont(&FreeMono9pt7b);
   display->getTextBounds("N", 0, 0, &tbx, &tby, &tbw, &tbh);
@@ -225,79 +199,57 @@ static void EPD_Draw_Radar()
 
   display->fillRect(radar_x, radar_y, radar_w, radar_w, GxEPD_WHITE);
 
-  int16_t radar_center_x = radar_w / 2;
-  int16_t radar_center_y = radar_y + radar_w / 2;
-  int16_t radius = radar_w / 2 - 2;
-
-  float epd_Points[MAX_DRAW_POINTS][2];
+  uint16_t radar_center_x = radar_w / 2;
+  uint16_t radar_center_y = radar_y + radar_w / 2;
+  uint16_t radius = radar_w / 2 - 2;
 
   if (settings->units == UNITS_METRIC || settings->units == UNITS_MIXED) {
     switch(EPD_zoom)
     {
     case ZOOM_LOWEST:
-      range = 10000.0;  /* 20 KM */
+      divider = 10000; /* 20 KM */
       break;
     case ZOOM_LOW:
-      range = 5000.0;   /* 10 KM */
+      divider =  5000; /* 10 KM */
       break;
     case ZOOM_HIGH:
-      range = 1000.0;   /*  2 KM */
+      divider =  1000; /*  2 KM */
       break;
     case ZOOM_MEDIUM:
     default:
-      range = 2000.0;   /*  4 KM */
+      divider =  2000;  /* 4 KM */
       break;
     }
   } else {
     switch(EPD_zoom)
     {
     case ZOOM_LOWEST:
-      range = 9260.0;   /* 10 NM */
+      divider = 9260;  /* 10 NM */
       break;
     case ZOOM_LOW:
-      range = 4630.0;   /*  5 NM */
+      divider = 4630;  /*  5 NM */
       break;
     case ZOOM_HIGH:
-      range = 926.0;    /*  1 NM */
+      divider =  926;  /*  1 NM */
       break;
-    case ZOOM_MEDIUM:
+    case ZOOM_MEDIUM:  /*  2 NM */
     default:
-      range = 1852.0;   /*  2 NM */
+      divider = 1852;
       break;
     }
   }
 
-  float radius_range = (float)radius / range;
-
   {
-//  float trSin = sin_approx(-ThisAircraft.Track);   // an error from 2023
-//  float trCos = cos_approx(-ThisAircraft.Track);
-    float trSin = sin(D2R * (float)ThisAircraft.Track);
-    float trCos = cos(D2R * (float)ThisAircraft.Track);
-
     for (int i=0; i < MAX_TRACKING_OBJECTS; i++) {
       if (Container[i].ID && (now() - Container[i].timestamp) <= EPD_EXPIRATION_TIME) {
 
         float rel_x;
         float rel_y;
-        float tgtSin;
-        float tgtCos;
+        float distance;
+        float bearing;
 
         bool isTeam = (Container[i].ID == settings->team) ;
 
-        rel_x = Container[i].RelativeEast;
-        if (fabs(rel_x) > range)  continue;
-        rel_y = Container[i].RelativeNorth;
-        if (fabs(rel_y) > range)  continue;
-
-        tgtSin = sin(D2R * (float)Container[i].Track);
-        tgtCos = cos(D2R * (float)Container[i].Track);
-
-        for (int i=0; i < ICON_TARGETS_POINTS; i++) {
-          epd_Points[i][0] = epd_Target[i][0];
-          epd_Points[i][1] = epd_Target[i][1];
-          EPD_2D_Rotate(epd_Points[i][0], epd_Points[i][1], tgtCos, tgtSin);
-        }
 #if 0
         Serial.print(F(" ID="));
         Serial.print((Container[i].ID >> 16) & 0xFF, HEX);
@@ -308,224 +260,116 @@ static void EPD_Draw_Radar()
         Serial.print(F(" RelativeNorth=")); Serial.println(Container[i].RelativeNorth);
         Serial.print(F(" RelativeEast="));  Serial.println(Container[i].RelativeEast);
 #endif
-        switch (settings->orientation) {
-          case DIRECTION_NORTH_UP:
-            break;
-          case DIRECTION_TRACK_UP:
-            // rotate relative to ThisAircraft.Track
-            EPD_2D_Rotate(rel_x, rel_y, trCos, trSin);
-            for (int i=0; i < ICON_TARGETS_POINTS; i++)
-               EPD_2D_Rotate(epd_Points[i][0], epd_Points[i][1], trCos, -trSin);
-            break;
-          default:
-            /* TBD */
-            break;
-        }
-
-#if 0
-      Serial.print(F("Debug "));
-      Serial.print(trSin);
-      Serial.print(F(", "));
-      Serial.print(trCos);
-      Serial.print(F(", "));
-      Serial.print(rel_x);
-      Serial.print(F(", "));
-      Serial.print(rel_y);
-      Serial.println();
-      Serial.flush();
-#endif
-#if 0
-      Serial.print(F("Debug "));
-      Serial.print(tgtSin);
-      Serial.print(F(", "));
-      Serial.print(tgtCos);
-      Serial.print(F(", "));
-      Serial.print(epd_Points[1][0]);
-      Serial.print(F(", "));
-      Serial.print(epd_Points[1][1]);
-      Serial.println();
-      Serial.flush();
-#endif
-
-        x = (int16_t) (rel_x * radius_range);
-        y = (int16_t) (rel_y * radius_range);
-        //x = (int16_t) constrain((int)(rel_x * radius_range), -32768, 32767);
-        //y = (int16_t) constrain((int)(rel_y * radius_range), -32768, 32767);
-        //x = (int16_t) (constrain(rel_x * divider, -1.0, 1.0) * (float)radius);
-        //y = (int16_t) (constrain(rel_y * divider, -1.0, 1.0) * (float)radius);
-        //x = (int16_t) constrain((int)(rel_x * radius_range), -radius, radius);
-        //y = (int16_t) constrain((int)(rel_y * radius_range), -radius, radius);
-
-        //if (x > radius || x < -radius || y > radius || y < -radius)  continue;
-
-        scale = Container[i].alarm_level + 1;
-
-        switch(scale)
+        switch (settings->orientation)
         {
-        case 1:
-          // alarm level 0 - draw target as a simple triangle
-          display->fillTriangle(radar_center_x + x + (int16_t) round(epd_Points[0][0]),
-                                radar_center_y - y + (int16_t) round(epd_Points[0][1]),
-                                radar_center_x + x + (int16_t) round(epd_Points[1][0]),
-                                radar_center_y - y + (int16_t) round(epd_Points[1][1]),
-                                radar_center_x + x + (int16_t) round(epd_Points[2][0]),
-                                radar_center_y - y + (int16_t) round(epd_Points[2][1]),
-                                GxEPD_BLACK);
+        case DIRECTION_NORTH_UP:
+          rel_x = Container[i].RelativeEast;
+          rel_y = Container[i].RelativeNorth;
           break;
-        case 2:
-        case 3:
-        case 4:
-          // draw an arrowhead (triangle with a rear notch)
-          {
-          float f = (float) scale;
-          int16_t x1 = radar_center_x + x + (int16_t) round(f * epd_Points[1][0]);
-          int16_t y1 = radar_center_y - y + (int16_t) round(f * epd_Points[1][1]);
-          int16_t x4 = radar_center_x + x + (int16_t) round(f * epd_Points[4][0]);
-          int16_t y4 = radar_center_y - y + (int16_t) round(f * epd_Points[4][1]);
-          display->fillTriangle(radar_center_x + x + (int16_t) round(f * epd_Points[0][0]),
-                                radar_center_y - y + (int16_t) round(f * epd_Points[0][1]),
-                                x1, y1, x4, y4, GxEPD_BLACK);
-          display->fillTriangle(radar_center_x + x + (int16_t) round(f * epd_Points[2][0]),
-                                radar_center_y - y + (int16_t) round(f * epd_Points[2][1]),
-                                x1, y1, x4, y4, GxEPD_BLACK);
+        case DIRECTION_TRACK_UP:
+          distance = sqrtf(Container[i].RelativeNorth * Container[i].RelativeNorth +
+                           Container[i].RelativeEast  * Container[i].RelativeEast);
+
+          bearing = atan2f(Container[i].RelativeNorth,
+                           Container[i].RelativeEast) * 180.0 / PI;  /* -180 ... 180 */
+
+          /* convert from math angle into course relative to north */
+          bearing = (bearing <= 90.0 ? 90.0 - bearing :
+                                      450.0 - bearing);
+
+          bearing -= ThisAircraft.Track;
+
+          rel_x = distance * sin(radians(bearing));
+          rel_y = distance * cos(radians(bearing));
+
+          break;
+        default:
+          /* TBD */
+          break;
+        }
+
+        int16_t x = constrain((rel_x * radius) / divider, -32768, 32767);
+        int16_t y = constrain((rel_y * radius) / divider, -32768, 32767);
+
+        if        (Container[i].RelativeVertical >   EPD_RADAR_V_THRESHOLD) {
+          if (isTeam) {
+            display->drawTriangle(radar_center_x + x - 5, radar_center_y - y + 4,
+                                  radar_center_x + x    , radar_center_y - y - 6,
+                                  radar_center_x + x + 5, radar_center_y - y + 4,
+                                  GxEPD_BLACK);
+            display->drawTriangle(radar_center_x + x - 6, radar_center_y - y + 5,
+                                  radar_center_x + x    , radar_center_y - y - 7,
+                                  radar_center_x + x + 6, radar_center_y - y + 5,
+                                  GxEPD_BLACK);
+          } else {
+            display->fillTriangle(radar_center_x + x - 4, radar_center_y - y + 3,
+                                  radar_center_x + x    , radar_center_y - y - 5,
+                                  radar_center_x + x + 4, radar_center_y - y + 3,
+                                  GxEPD_BLACK);
           }
-          break;
-        default:   // should never happen
-          break;
-        }
-
-        int16_t x3 = radar_center_x + x + (int16_t) round(epd_Points[3][0]);
-        int16_t y3 = radar_center_y - y + (int16_t) round(epd_Points[3][1]);
-        if (Container[i].RelativeVertical >   EPD_RADAR_V_THRESHOLD) {
-          // draw a '+' next to target triangle
-          display->drawLine(x3 - 2,
-                            y3,
-                            x3 + 2,
-                            y3,
-                            GxEPD_BLACK);
-          display->drawLine(x3,
-                            y3 + 2,
-                            x3,
-                            y3 - 2,
-                            GxEPD_BLACK);
         } else if (Container[i].RelativeVertical < - EPD_RADAR_V_THRESHOLD) {
-          // draw a '-' next to target triangle
-          display->drawLine(x3 - 2,
-                            y3,
-                            x3 + 2,
-                            y3,
-                            GxEPD_BLACK);
-        }
-        // if Team match, draw a circle around target
-        if (isTeam) {
-          display->drawCircle(radar_center_x + x,
-                              radar_center_y - y,
-                              7, GxEPD_BLACK);
+          if (isTeam) {
+            display->drawTriangle(radar_center_x + x - 5, radar_center_y - y - 4,
+                                  radar_center_x + x    , radar_center_y - y + 6,
+                                  radar_center_x + x + 5, radar_center_y - y - 4,
+                                  GxEPD_BLACK);
+            display->drawTriangle(radar_center_x + x - 6, radar_center_y - y - 5,
+                                  radar_center_x + x    , radar_center_y - y + 7,
+                                  radar_center_x + x + 6, radar_center_y - y - 5,
+                                  GxEPD_BLACK);
+          } else {
+            display->fillTriangle(radar_center_x + x - 4, radar_center_y - y - 3,
+                                  radar_center_x + x    , radar_center_y - y + 5,
+                                  radar_center_x + x + 4, radar_center_y - y - 3,
+                                  GxEPD_BLACK);
+          }
+        } else {
+          if (isTeam) {
+            display->drawCircle(radar_center_x + x,
+                                radar_center_y - y,
+                                6, GxEPD_BLACK);
+            display->drawCircle(radar_center_x + x,
+                                radar_center_y - y,
+                                7, GxEPD_BLACK);
+           } else {
+            display->fillCircle(radar_center_x + x,
+                                radar_center_y - y,
+                                5, GxEPD_BLACK);
+          }
         }
       }
     }
 
+    display->drawCircle(  radar_center_x, radar_center_y,
+                          radius, GxEPD_BLACK);
+    display->drawCircle(  radar_center_x, radar_center_y,
+                          radius / 2, GxEPD_BLACK);
 
-    // draw range circles
-    display->drawCircle(radar_center_x, radar_center_y, radius,   GxEPD_BLACK);
-    display->drawCircle(radar_center_x, radar_center_y, radius/2, GxEPD_BLACK);
+#if 0
+    /* arrow tip */
+    display->fillTriangle(radar_center_x - 7, radar_center_y + 5,
+                          radar_center_x    , radar_center_y - 5,
+                          radar_center_x + 7, radar_center_y + 5,
+                          GxEPD_BLACK);
+    display->fillTriangle(radar_center_x - 7, radar_center_y + 5,
+                          radar_center_x    , radar_center_y + 2,
+                          radar_center_x + 7, radar_center_y + 5,
+                          GxEPD_WHITE);
+#else
+    /* little airplane */
+    display->drawFastVLine(radar_center_x,      radar_center_y - 4, 14, GxEPD_BLACK);
+    display->drawFastVLine(radar_center_x + 1,  radar_center_y - 4, 14, GxEPD_BLACK);
 
-#if defined(ICON_AIRPLANE)
-    /* draw little airplane */
-    for (int i=0; i < ICON_AIRPLANE_POINTS; i++) {
-    epd_Points[i][0] = epd_Airplane[i][0];
-    epd_Points[i][1] = epd_Airplane[i][1];
-    }
-    switch (settings->orientation)
-    {
-    case DIRECTION_NORTH_UP:
-      // rotate relative to ThisAircraft.Track
-      for (int i=0; i < ICON_AIRPLANE_POINTS; i++) {
-        EPD_2D_Rotate(epd_Points[i][0], epd_Points[i][1], trCos, trSin);
-      }
-      break;
-    case DIRECTION_TRACK_UP:
-      break;
-    default:
-      /* TBD */
-      break;
-    }
-    display->drawLine(radar_center_x + (int16_t) round(epd_Points[0][0]),
-                      radar_center_y + (int16_t) round(epd_Points[0][1]),
-                      radar_center_x + (int16_t) round(epd_Points[1][0]),
-                      radar_center_y + (int16_t) round(epd_Points[1][1]),
-                      GxEPD_BLACK);
-    display->drawLine(radar_center_x + (int16_t) round(epd_Points[2][0]),
-                      radar_center_y + (int16_t) round(epd_Points[2][1]),
-                      radar_center_x + (int16_t) round(epd_Points[3][0]),
-                      radar_center_y + (int16_t) round(epd_Points[3][1]),
-                      GxEPD_BLACK);
-    display->drawLine(radar_center_x + (int16_t) round(epd_Points[4][0]),
-                      radar_center_y + (int16_t) round(epd_Points[4][1]),
-                      radar_center_x + (int16_t) round(epd_Points[5][0]),
-                      radar_center_y + (int16_t) round(epd_Points[5][1]),
-                      GxEPD_BLACK);
-    display->drawLine(radar_center_x + (int16_t) round(epd_Points[6][0]),
-                      radar_center_y + (int16_t) round(epd_Points[6][1]),
-                      radar_center_x + (int16_t) round(epd_Points[7][0]),
-                      radar_center_y + (int16_t) round(epd_Points[7][1]),
-                      GxEPD_BLACK);
-    display->drawLine(radar_center_x + (int16_t) round(epd_Points[8][0]),
-                      radar_center_y + (int16_t) round(epd_Points[8][1]),
-                      radar_center_x + (int16_t) round(epd_Points[9][0]),
-                      radar_center_y + (int16_t) round(epd_Points[9][1]),
-                      GxEPD_BLACK);
-    display->drawLine(radar_center_x + (int16_t) round(epd_Points[10][0]),
-                      radar_center_y + (int16_t) round(epd_Points[10][1]),
-                      radar_center_x + (int16_t) round(epd_Points[11][0]),
-                      radar_center_y + (int16_t) round(epd_Points[11][1]),
-                      GxEPD_BLACK);
-#else  //ICON_AIRPLANE
-    /* draw arrow tip */
-    for (int i=0; i < ICON_ARROW_POINTS; i++) {
-      epd_Points[i][0] = epd_Arrow[i][0];
-      epd_Points[i][1] = epd_Arrow[i][1];
-    }
-    switch (settings->orientation) 
-    {
-    case DIRECTION_NORTH_UP:
-    // rotate relative to ThisAircraft.Track
-    for (int i=0; i < ICON_ARROW_POINTS; i++) {
-      EPD_2D_Rotate(epd_Points[i][0], epd_Points[i][1], trCos, trSin);
-    }
-      break;
-    case DIRECTION_TRACK_UP:
-      break;
-    default:
-      /* TBD */
-      break;
-    }
-    display->drawLine(radar_center_x + (int16_t) round(epd_Points[0][0]),
-                      radar_center_y + (int16_t) round(epd_Points[0][1]),
-                      radar_center_x + (int16_t) round(epd_Points[1][0]),
-                      radar_center_y + (int16_t) round(epd_Points[1][1]),
-                      GxEPD_BLACK);
-    display->drawLine(radar_center_x + (int16_t) round(epd_Points[1][0]),
-                      radar_center_y + (int16_t) round(epd_Points[1][1]),
-                      radar_center_x + (int16_t) round(epd_Points[2][0]),
-                      radar_center_y + (int16_t) round(epd_Points[2][1]),
-                      GxEPD_BLACK);
-    display->drawLine(radar_center_x + (int16_t) round(epd_Points[2][0]),
-                      radar_center_y + (int16_t) round(epd_Points[2][1]),
-                      radar_center_x + (int16_t) round(epd_Points[3][0]),
-                      radar_center_y + (int16_t) round(epd_Points[3][1]),
-                      GxEPD_BLACK);
-    display->drawLine(radar_center_x + (int16_t) round(epd_Points[3][0]),
-                      radar_center_y + (int16_t) round(epd_Points[3][1]),
-                      radar_center_x + (int16_t) round(epd_Points[0][0]),
-                      radar_center_y + (int16_t) round(epd_Points[0][1]),
-                      GxEPD_BLACK);
-#endif //ICON_AIRPLANE
+    display->drawFastHLine(radar_center_x - 8,  radar_center_y,     18, GxEPD_BLACK);
+    display->drawFastHLine(radar_center_x - 10, radar_center_y + 1, 22, GxEPD_BLACK);
+
+    display->drawFastHLine(radar_center_x - 3,  radar_center_y + 8,  8, GxEPD_BLACK);
+    display->drawFastHLine(radar_center_x - 2,  radar_center_y + 9,  6, GxEPD_BLACK);
+#endif
 
     switch (settings->orientation)
     {
     case DIRECTION_NORTH_UP:
-      // draw W, E, N, S
       x = radar_x + radar_w / 2 - radius + tbw/2;
       y = radar_y + (radar_w + tbh) / 2;
       display->setCursor(x , y);
@@ -544,7 +388,6 @@ static void EPD_Draw_Radar()
       display->print("S");
       break;
     case DIRECTION_TRACK_UP:
-      // draw L, R, B
       x = radar_x + radar_w / 2 - radius + tbw/2;
       y = radar_y + (radar_w + tbh) / 2;
       display->setCursor(x , y);
@@ -558,15 +401,17 @@ static void EPD_Draw_Radar()
       display->setCursor(x , y);
       display->print("B");
 
-      // draw aircraft heading
       display->setFont(&FreeMonoBold9pt7b);
       snprintf(cog_text, sizeof(cog_text), "%03d", ThisAircraft.Track);
       display->getTextBounds(cog_text, 0, 0, &tbx, &tby, &tbw, &tbh);
+
       x = radar_x + (radar_w - tbw) / 2;
       y = radar_y + radar_w/2 - radius + (3 * tbh)/2;
       display->setCursor(x , y);
       display->print(cog_text);
-      display->drawRoundRect(x-2, y-tbh-2, tbw+8, tbh+6, 4, GxEPD_BLACK);
+      display->drawRoundRect( x - 2, y - tbh - 2,
+                              tbw + 8, tbh + 6,
+                              4, GxEPD_BLACK);
       break;
     default:
       /* TBD */
@@ -621,13 +466,14 @@ void EPD_radar_setup()
   navbox4.y = navbox3.y;
   navbox4.width  = navbox3.width;
   navbox4.height = navbox3.height;
-  navbox4.value      = (int) (Battery_voltage() * 10.0);
+  navbox4.value      = Battery_voltage() > BATTERY_THRESHOLD_INVALID ?
+                       (int) (Battery_voltage() * 10.0) : 0;
   navbox4.timestamp  = millis();
 }
 
 void EPD_radar_loop()
 {
-  if (isTimeToDisplay() && SoC->EPD_is_ready()) {
+  if (isTimeToDisplay() && SoC->Display_is_ready()) {
 
     bool hasData = settings->protocol == PROTOCOL_NMEA  ? NMEA_isConnected()  :
                    settings->protocol == PROTOCOL_GDL90 ? GDL90_isConnected() :
@@ -664,11 +510,12 @@ void EPD_radar_loop()
     }
 
     navbox3.value = EPD_zoom;
-    navbox4.value = (int) (Battery_voltage() * 10.0);
+    navbox4.value = Battery_voltage() > BATTERY_THRESHOLD_INVALID ?
+                    (int) (Battery_voltage() * 10.0) : 0;
 
     EPD_Draw_NavBoxes();
 
-    SoC->EPD_update(EPD_UPDATE_FAST);
+    SoC->Display_update(EPD_UPDATE_FAST);
 
     EPDTimeMarker = millis();
   }

@@ -1,6 +1,6 @@
 /*
  * NMEAHelper.cpp
- * Copyright (C) 2019-2022 Linar Yusupov
+ * Copyright (C) 2019-2026 Linar Yusupov
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -58,13 +58,8 @@ static unsigned long NMEA_TimeMarker = 0;
 
 static void NMEA_Parse_Character(char c)
 {
-    static uint32_t old_id;
-    static int old_level;
-
     bool isValidSentence = nmea.encode(c);
-    if (! isValidSentence)
-        return;
-
+    if (isValidSentence) {
       if (nmea.location.isUpdated()) {
         ThisAircraft.latitude  = nmea.location.lat();
         ThisAircraft.longitude = nmea.location.lng();
@@ -73,17 +68,11 @@ static void NMEA_Parse_Character(char c)
         ThisAircraft.altitude = nmea.altitude.meters();
       }
       if (nmea.course.isUpdated()) {
-        int raw = nmea.course.deg();
-        // make sure it will fit in the uint16 Track variable:
-        if (raw < 0)          raw += 360;
-        else if (raw >= 360)  raw -= 360;
-        if (raw < 0 || raw >= 360)  raw = 0;
-        ThisAircraft.Track = raw;
+        ThisAircraft.Track = nmea.course.deg();
       }
       if (nmea.speed.isUpdated()) {
         ThisAircraft.GroundSpeed = nmea.speed.knots();
       }
-
       if (T_ID.isUpdated()) {
         fo = EmptyFO;
 
@@ -102,8 +91,8 @@ static void NMEA_Parse_Character(char c)
         if (T_AlarmLevel.isUpdated())
         {
 //          Serial.print(F(" AlarmLevel=")); Serial.print(T_AlarmLevel.value());
-          fo.alarm_level = atoi(T_AlarmLevel.value());
-//          Serial.print(F(" AlarmLevel=")); Serial.println(fo.alarm_level);
+          fo.AlarmLevel = atoi(T_AlarmLevel.value());
+//          Serial.print(F(" AlarmLevel=")); Serial.println(fo.AlarmLevel);
         }
         if (T_RelativeNorth.isUpdated())
         {
@@ -132,12 +121,7 @@ static void NMEA_Parse_Character(char c)
         if (T_Track.isUpdated())
         {
 //          Serial.print(F(" Track=")); Serial.print(T_Track.value());
-          int raw = atoi(T_Track.value());
-          // make sure it will fit in the uint16 Track variable:
-          if (raw < 0)          raw += 360;
-          else if (raw >= 360)  raw -= 360;
-          if (raw < 0 || raw >= 360)  raw = 0;
-          fo.Track = raw;
+          fo.Track = atoi(T_Track.value());
 //          Serial.print(F(" Track=")); Serial.println(fo.Track);
         }
         if (T_TurnRate.isUpdated())
@@ -160,25 +144,17 @@ static void NMEA_Parse_Character(char c)
         if (T_AcftType.isUpdated())
         {
 //          Serial.print(F(" AcftType=")); Serial.print(T_AcftType.value());
-          fo.AcftType = atoi(T_AcftType.value());
+          fo.AcftType = strtol(T_AcftType.value(), NULL, 16);
 //          Serial.print(F(" AcftType=")); Serial.println(fo.AcftType);
         }
 
-        old_level = ALARM_LEVEL_NONE;
-        if (fo.alarm_level > ALARM_LEVEL_NONE) {
-            old_id = fo.ID;    // save for processing of PFLAU
-            old_level = fo.alarm_level;
-        }
+        fo.timestamp = now();
 
-        fo.timestamp = ThisAircraft.timestamp = now();
-        fo.packet_type = 1;
-        Traffic_Update(&fo);
         Traffic_Add();
 
       } else if (S_RX.isUpdated()) {
 
-        fo = EmptyFO;    // treat PFLAU too as traffic
-
+        NMEA_Status.timestamp = now();
         NMEA_Status.RX = atoi(S_RX.value());
 
         if (S_TX.isUpdated())
@@ -202,44 +178,37 @@ static void NMEA_Parse_Character(char c)
         if (S_AlarmLevel.isUpdated())
         {
 //          Serial.print(F(" AlarmLevel=")); Serial.print(S_AlarmLevel.value());
-          NMEA_Status.alarm_level = atoi(S_AlarmLevel.value());
-          fo.alarm_level = NMEA_Status.alarm_level;
-//          Serial.print(F(" AlarmLevel=")); Serial.println(NMEA_Status.alarm_level);
+          NMEA_Status.AlarmLevel = atoi(S_AlarmLevel.value());
+//          Serial.print(F(" AlarmLevel=")); Serial.println(NMEA_Status.AlarmLevel);
         }
         if (S_RelativeBearing.isUpdated())
         {
 //          Serial.print(F(" RelativeBearing=")); Serial.print(S_RelativeBearing.value());
           NMEA_Status.RelativeBearing = atoi(S_RelativeBearing.value());
-          fo.RelativeBearing = NMEA_Status.RelativeBearing;   // -180..180
 //          Serial.print(F(" RelativeBearing=")); Serial.println(NMEA_Status.RelativeBearing);
         }
         if (S_AlarmType.isUpdated())
         {
 //          Serial.print(F(" AlarmType=")); Serial.print(S_AlarmType.value());
           NMEA_Status.AlarmType = atoi(S_AlarmType.value());
-          if (NMEA_Status.AlarmType == 4)          // traffic "advisory"
-              fo.alarm_level = ALARM_LEVEL_NONE;   // does not ignore obstacle warnings
 //          Serial.print(F(" AlarmType=")); Serial.println(NMEA_Status.AlarmType);
         }
         if (S_RelativeVertical.isUpdated())
         {
 //          Serial.print(F(" RelativeVertical=")); Serial.print(S_RelativeVertical.value());
           NMEA_Status.RelativeVertical = atoi(S_RelativeVertical.value());
-          fo.RelativeVertical = NMEA_Status.RelativeVertical;     // meters
 //          Serial.print(F(" RelativeVertical=")); Serial.println(NMEA_Status.RelativeVertical);
         }
         if (S_RelativeDistance.isUpdated())
         {
 //          Serial.print(F(" RelativeDistance=")); Serial.print(S_RelativeDistance.value());
           NMEA_Status.RelativeDistance = strtol(S_RelativeDistance.value(), NULL, 10);
-          fo.distance = NMEA_Status.RelativeDistance;     // meters
 //          Serial.print(F(" RelativeDistance=")); Serial.println(NMEA_Status.RelativeDistance);
         }
         if (S_ID.isUpdated())
         {
 //          Serial.print(F(" ID=")); Serial.print(S_ID.value());
           NMEA_Status.ID = strtol(S_ID.value(), NULL, 16);
-          fo.ID = NMEA_Status.ID;
 #if 0
           Serial.print(F(" ID="));
           Serial.print((NMEA_Status.ID >> 16) & 0xFF, HEX);
@@ -247,22 +216,9 @@ static void NMEA_Parse_Character(char c)
           Serial.print((NMEA_Status.ID      ) & 0xFF, HEX);
           Serial.println();
 #endif
-        } else {    // very old FLARMs don't send the ID
-          if (old_level > ALARM_LEVEL_NONE && fo.alarm_level == old_level)
-              fo.ID = old_id;   // inherited from the preceding FPLAA
-          else if (fo.alarm_level > ALARM_LEVEL_NONE)
-              fo.ID = 0x123456;
-        }
-
-        /* PFLAU sentence may not include any traffic, update timestamp anyway */
-        fo.timestamp = ThisAircraft.timestamp = NMEA_Status.timestamp = now();
-        fo.packet_type = 2;
-
-        if (fo.ID) {
-            Traffic_Update(&fo);
-            Traffic_Add();
         }
       }
+    }
 }
 
 void NMEA_setup()
@@ -270,7 +226,7 @@ void NMEA_setup()
   if (settings->protocol == PROTOCOL_NMEA) {
     switch (settings->connection)
     {
-    case CON_SERIAL:
+    case CON_SERIAL_MAIN:
       uint32_t SerialBaud;
 
       switch (settings->baudrate)
@@ -303,8 +259,13 @@ void NMEA_setup()
       break;
     case CON_BLUETOOTH_SPP:
     case CON_BLUETOOTH_LE:
-      if (SoC->Bluetooth) {
-        SoC->Bluetooth->setup();
+      if (SoC->Bluetooth_ops) {
+        SoC->Bluetooth_ops->setup();
+      }
+      break;
+    case CON_USB:
+      if (SoC->USB_ops) {
+        SoC->USB_ops->setup();
       }
       break;
     case CON_NONE:
@@ -313,136 +274,31 @@ void NMEA_setup()
       break;
     }
 
-    switch (settings->bridge)
-    {
-    case BRIDGE_BT_SPP:
-    case BRIDGE_BT_LE:
-      if (SoC->Bluetooth) {
-        SoC->Bluetooth->setup();
-      }
-      break;
-    default:
-      break;
-    }
-
     NMEA_TimeMarker = millis();
   }
-}
-
-int NMEA_add_checksum(char *buf)
-{
-  size_t sentence_size = strlen(buf);
-
-  //calculate the checksum
-  unsigned char cs = 0;
-  for (unsigned int n = 1; n < sentence_size - 1; n++) {
-    cs ^= buf[n];
-  }
-
-  char *csum_ptr = buf + sentence_size;
-  snprintf_P(csum_ptr, 5, PSTR("%02X\r\n"), cs);  // assumes there is room!
-
-  return (sentence_size + 4);
-}
-
-void NMEA_bridge_send(char *buf, int len)
-{
-    if (settings->bridge == BRIDGE_UDP) {
-        WiFi_Transmit_UDP(buf, (size_t) len);
-    } else if (settings->bridge == BRIDGE_TCP) {
-        // tbd
-    } else if (settings->bridge == BRIDGE_BT_SPP
-            || settings->bridge == BRIDGE_BT_LE) {
-        if (SoC->Bluetooth) {
-//Serial.print("calling BT_write(): ");
-//Serial.print(buf);
-            SoC->Bluetooth->write((uint8_t *) buf, (size_t) len);
-        }
-    } else if (settings->bridge == BRIDGE_SERIAL) {
-        // buf[len] = '\0';
-        Serial.print(buf);
-    }
-}
-
-void NMEA_Out(char *buf)
-{
-    int len = NMEA_add_checksum(buf);
-    if (settings->bridge != BRIDGE_SERIAL)
-        Serial.print(buf);         // otherwise sent via bridge_send()
-    NMEA_bridge_send(buf, len);    // even if no input received
-}
-
-void NMEA_bridge_buffer(char c)
-{
-    static char buf[128+3];
-    static int n = 0;
-
-    if (settings->bridge == BRIDGE_NONE)
-        return;
-
-    if (! NMEA_isConnected())  // still true before processing this newly input char
-        n = 0;
-
-    if (c=='\r' || c=='\n')
-        return;
-
-    if (n == 0 && c != '$')
-        return;
-
-    buf[n++] = c;
-
-    if (n < 5)
-        return;
-
-    if (buf[n-3] == '*') {
-        buf[n++] = '\r';
-        buf[n++] = '\n';
-        buf[n]   = '\0';
-        NMEA_bridge_send(buf, n);
-        n = 0;
-    }
-
-    if (n >= 128)
-        n = 0;
 }
 
 void NMEA_loop()
 {
   size_t size;
 
-#if !defined(EXCLUDE_HEARTBEAT)
-  char buf[40];
-  static uint32_t heartbeat = 0;
-  if (heartbeat == 0)
-      heartbeat = millis();
-  if (millis() > heartbeat + 4900) {
-      snprintf_P(buf, sizeof(buf)-4,     // leave room for checksum
-              PSTR("$PSKVH,%06X,v%s,%d,%d,%d*"),
-              SoC->getChipId() & 0xFFFFFF, SKYVIEW_FIRMWARE_VERSION,
-              settings->connection, settings->bridge, settings->filter);
-      NMEA_Out(buf);
-      heartbeat = millis();
-  }
-#endif
-
   switch (settings->connection)
   {
-  case CON_SERIAL:
+  case CON_SERIAL_MAIN:
     while (SerialInput.available() > 0) {
       char c = SerialInput.read();
-      Serial.print(c);
-      NMEA_bridge_buffer(c);
+      Serial.write(c);
       NMEA_Parse_Character(c);
       NMEA_TimeMarker = millis();
     }
     /* read data from microUSB port */
-#if !defined(RASPBERRY_PI)
+#if !defined(RASPBERRY_PI) && !defined(LUCKFOX_LYRA)
     if ((void *) &Serial != (void *) &SerialInput)
 #endif
     {
       while (Serial.available() > 0) {
         char c = Serial.read();
-        NMEA_bridge_buffer(c);
+//        Serial.write(c);
         NMEA_Parse_Character(c);
         NMEA_TimeMarker = millis();
       }
@@ -452,25 +308,31 @@ void NMEA_loop()
     size = SoC->WiFi_Receive_UDP((uint8_t *) UDPpacketBuffer, sizeof(UDPpacketBuffer));
     if (size > 0) {
       for (size_t i=0; i < size; i++) {
-        char c = UDPpacketBuffer[i];
-        if (settings->bridge == BRIDGE_SERIAL)
-            NMEA_bridge_buffer(c);   // only output complete sentences
-        else
-            Serial.print(c);         // as received, unfiltered
-        NMEA_Parse_Character(c);
+        Serial.write(UDPpacketBuffer[i]);
+        NMEA_Parse_Character(UDPpacketBuffer[i]);
       }
       NMEA_TimeMarker = millis();
     }
     break;
   case CON_BLUETOOTH_SPP:
   case CON_BLUETOOTH_LE:
-    if (SoC->Bluetooth) {
-      while (SoC->Bluetooth->available() > 0) {
-        char c = SoC->Bluetooth->read();
-        if (settings->bridge == BRIDGE_SERIAL)
-            NMEA_bridge_buffer(c);
-        else
-            Serial.print(c);
+    if (SoC->Bluetooth_ops) {
+      while (SoC->Bluetooth_ops->available() > 0) {
+        char c = SoC->Bluetooth_ops->read();
+        Serial.write(c);
+        NMEA_Parse_Character(c);
+        NMEA_TimeMarker = millis();
+      }
+    }
+    break;
+  case CON_USB:
+    if (SoC->USB_ops) {
+      while (SoC->USB_ops->available() > 0) {
+        char c = SoC->USB_ops->read();
+        if (hw_info.revision != HW_REV_PICO_W &&
+            hw_info.revision != HW_REV_PICO_2W) {
+          Serial.write(c);
+        }
         NMEA_Parse_Character(c);
         NMEA_TimeMarker = millis();
       }

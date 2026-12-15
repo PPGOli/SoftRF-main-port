@@ -1,6 +1,6 @@
 /*
  * JSONHelper.h
- * Copyright (C) 2018-2021 Linar Yusupov
+ * Copyright (C) 2018-2026 Linar Yusupov
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -20,7 +20,6 @@
 #define JSONHELPER_H
 
 #include <ArduinoJson.h>
-#include "SkyView.h"
 
 #define JSON_BUFFER_SIZE  65536
 

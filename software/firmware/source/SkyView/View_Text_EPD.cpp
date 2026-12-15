@@ -1,6 +1,6 @@
 /*
  * View_Text_EPD.cpp
- * Copyright (C) 2019-2022 Linar Yusupov
+ * Copyright (C) 2019-2026 Linar Yusupov
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -30,6 +30,25 @@
 
 #include "SkyView.h"
 
+const char *Aircraft_Type[] = {
+  [AIRCRAFT_TYPE_UNKNOWN]    = "Unknown",
+  [AIRCRAFT_TYPE_GLIDER]     = "Glider",
+  [AIRCRAFT_TYPE_TOWPLANE]   = "Towplane",
+  [AIRCRAFT_TYPE_HELICOPTER] = "Helicopter",
+  [AIRCRAFT_TYPE_PARACHUTE]  = "Parachute",
+  [AIRCRAFT_TYPE_DROPPLANE]  = "Dropplane",
+  [AIRCRAFT_TYPE_HANGGLIDER] = "Hangglider",
+  [AIRCRAFT_TYPE_PARAGLIDER] = "Paraglider",
+  [AIRCRAFT_TYPE_POWERED]    = "Powered",
+  [AIRCRAFT_TYPE_JET]        = "Jet",
+  [AIRCRAFT_TYPE_UFO]        = "UFO",
+  [AIRCRAFT_TYPE_BALLOON]    = "Balloon",
+  [AIRCRAFT_TYPE_ZEPPELIN]   = "Zeppelin",
+  [AIRCRAFT_TYPE_UAV]        = "UAV",
+  [AIRCRAFT_TYPE_RESERVED]   = "Reserved",
+  [AIRCRAFT_TYPE_STATIC]     = "Static"
+};
+
 static int EPD_current = 1;
 
 static void EPD_Draw_Text()
@@ -38,13 +57,13 @@ static void EPD_Draw_Text()
   int bearing;
   char info_line [TEXT_VIEW_LINE_LENGTH];
   char id_text   [TEXT_VIEW_LINE_LENGTH];
-  char id2_text  [TEXT_VIEW_LINE_LENGTH];
 
   for (int i=0; i < MAX_TRACKING_OBJECTS; i++) {
     if (Container[i].ID && (now() - Container[i].timestamp) <= EPD_EXPIRATION_TIME) {
 
       traffic[j].fop = &Container[i];
-      traffic[j].distance = Container[i].distance;
+      traffic[j].distance = sqrtf(Container[i].RelativeNorth * Container[i].RelativeNorth +
+                                  Container[i].RelativeEast  * Container[i].RelativeEast);
       j++;
     }
   }
@@ -61,11 +80,22 @@ static void EPD_Draw_Text()
     if (EPD_current > j) {
       EPD_current = j;
     }
-    
-    bearing = (int) (traffic[EPD_current - 1].fop->RelativeBearing);  // relative to our track
 
-    if (bearing < 0)    bearing += 360;
-    if (bearing > 360)  bearing -= 360;
+    bearing = (int) (atan2f(traffic[EPD_current - 1].fop->RelativeNorth,
+                            traffic[EPD_current - 1].fop->RelativeEast) * 180.0 / PI);  /* -180 ... 180 */
+
+    /* convert from math angle into course relative to north */
+    bearing = (bearing <= 90 ? 90 - bearing :
+                              450 - bearing);
+
+    /* This bearing is always relative to current ground track */
+//  if (settings->orientation == DIRECTION_TRACK_UP) {
+      bearing -= ThisAircraft.Track;
+//  }
+
+    if (bearing < 0) {
+      bearing += 360;
+    }
 
     int oclock = ((bearing + 15) % 360) / 30;
 
@@ -134,34 +164,28 @@ static void EPD_Draw_Text()
       break;
     }
 
-    uint32_t id = traffic[EPD_current - 1].fop->ID;
+    if (settings->idpref == ID_TYPE) {
+      uint8_t acft_type = traffic[EPD_current - 1].fop->AcftType;
+      acft_type = acft_type > AIRCRAFT_TYPE_STATIC ? AIRCRAFT_TYPE_UNKNOWN : acft_type;
+      strncpy(id_text, Aircraft_Type[acft_type], sizeof(id_text));
+    } else {
+      uint32_t id = traffic[EPD_current - 1].fop->ID;
+      long start = micros();
 
-    long start = micros();
-    int found = SoC->DB_query(db, id, id_text, sizeof(id_text), id2_text, sizeof(id2_text));
-    if (found == 1) {
+      if (SoC->DB_query(db, id, id_text, sizeof(id_text))) {
+#if 0
+        Serial.print(F("Registration of "));
+        Serial.print(id);
+        Serial.print(F(" is "));
+        Serial.println(id_text);
+#endif
+      } else {
+        snprintf(id_text, sizeof(id_text), "ID: %06X", id);
+      }
 #if 0
       Serial.print(F("Time taken: "));
       Serial.println(micros()-start);
-      Serial.print(F("Registration of "));
-      Serial.print(id);
-      Serial.print(F(" is "));
-      Serial.println(id_text);
 #endif
-    } else {
-      snprintf(id_text, sizeof(id_text), "ID: %06X", id);
-      if (found == 2) {
-        // found in DB but record is empty
-        strncpy(id2_text, " (blank)", sizeof(id2_text));
-      } else if (found == 0) {
-        // have database, but ID not found within it
-        strncpy(id2_text, " (no reg)", sizeof(id2_text));
-      } else if (found == -1) {
-        // no database
-        strncpy(id2_text, "! NO DB !", sizeof(id2_text));
-      } else {
-        // SD card not mounted
-        strncpy(id2_text, "! NO SD !", sizeof(id2_text));
-      }
     }
 
     display->setFont(&FreeMonoBold12pt7b);
@@ -251,16 +275,6 @@ static void EPD_Draw_Text()
       display->print(id_text);
 //      Serial.println(id_text);
 
-// >>> added one more line, may or may not fit
-      if (id2_text[0]) {
-          y += TEXT_VIEW_LINE_SPACING;
-          display->getTextBounds(id2_text, 0, 0, &tbx, &tby, &tbw, &tbh);
-          y += tbh;
-          display->setCursor(x, y);
-          display->print(id2_text);
-//        Serial.println(id2_text);
-      }
-
 //      Serial.println();
     }
   }
@@ -312,7 +326,7 @@ void EPD_text_setup()
 
 void EPD_text_loop()
 {
-  if (isTimeToDisplay() && SoC->EPD_is_ready()) {
+  if (isTimeToDisplay() && SoC->Display_is_ready()) {
 
     bool hasData = settings->protocol == PROTOCOL_NMEA  ? NMEA_isConnected()  :
                    settings->protocol == PROTOCOL_GDL90 ? GDL90_isConnected() :
@@ -337,7 +351,7 @@ void EPD_text_loop()
       EPD_text_Draw_Message(NO_DATA_TEXT, NULL);
     }
 
-    SoC->EPD_update(EPD_UPDATE_FAST);
+    SoC->Display_update(EPD_UPDATE_FAST);
 
     EPDTimeMarker = millis();
   }

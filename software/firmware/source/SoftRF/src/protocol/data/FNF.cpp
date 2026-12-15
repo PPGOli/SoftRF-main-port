@@ -1,497 +1,493 @@
-/*
- * FNF.cpp
- * 2026 Moshe Braner - based on code by Vlad Belayev
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License as published by
- * the Free Software Foundation, either version 3 of the License, or
- * (at your option) any later version.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU General Public License for more details.
- *
- * You should have received a copy of the GNU General Public License
- * along with this program.  If not, see <http://www.gnu.org/licenses/>.
- */
-
 #include "../../system/SoC.h"
-// which does #include "../../SoftRF.h"
+#include "../../driver/EEPROM.h"
+#include "../../driver/RF.h"
 #include "../../TrafficHelper.h"
-#include "../../driver/Settings.h"
-#include "NMEA.h"
+#include "../../Wind.h"
 #include "FNF.h"
+#include "NMEA.h"
 
-#if defined(INCLUDE_FNF)
+#if defined(SOFTRF_ENABLE_FNF)
 
-uint8_t FNF_dest = DEST_NONE;
+#include <ctype.h>
+#include <errno.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 
-uint8_t fnf_airmode = 0;   // 0=auto, 1=forced airborne
-uint8_t fnf_rfmode = 15;   // bitmask: bit0 FANET_RX, bit1 FANET_TX, bit2 FLARM_RX, bit3 FLARM_TX
+#define FNF_LINE_SIZE 320
+#define FNF_ACK_TIMEOUT_MS 6000
+#define FNF_ACK_RESENDS 2
 
-// mask NMEA source, otherwise NMEA_Out() refuses to output to source
-void NMEA_Out_to_FNF_dest(const char *buf, int len)
+static uint8_t fnf_dest = NMEA_OFF;
+static uint8_t fnf_rfmode = 15;
+static uint8_t fnf_airmode;
+static uint8_t tx_frame[MAX_PKT_SIZE];
+static size_t tx_frame_len;
+static uint8_t ack_frame[8];
+static bool ack_frame_pending;
+static uint8_t current_tx_slot;
+static uint8_t pending_ack_mfr;
+static uint16_t pending_ack_id;
+static uint32_t pending_ack_ms;
+static bool waiting_for_ack;
+static uint8_t pending_ack_resends;
+static uint8_t pending_ack_frame[MAX_PKT_SIZE];
+static size_t pending_ack_frame_len;
+
+enum {
+  FNF_TX_NONE,
+  FNF_TX_ACK,
+  FNF_TX_MESSAGE
+};
+
+static void FNF_reply(const char *text, size_t length)
 {
-    uint8_t saved_source = NMEA_Source;
-    NMEA_Source = DEST_NONE;
-    NMEA_Out(FNF_dest, buf, len, true);
-    NMEA_Source = saved_source;
+  if (fnf_dest != NMEA_OFF) {
+    NMEA_Out(fnf_dest, (byte *) text, length, true);
+  }
 }
 
-/*
- * #FNF - FANET frame output for XCGuide (GXAirCom protocol)
- * Format: #FNF src_manufacturer,src_id,broadcast,signature,type,length,payload\n
- * All header fields hex without leading zeros, payload bytes hex with leading zeros.
- */
-
-// this is no longer called from TrafficHelper ParseData() as soon as a packet has arrived
-// instead it is called from fanet_decode()
-
-void NMEA_FNF_Out(const uint8_t *raw, size_t raw_len)
+static void FNF_reply_text(const char *text)
 {
-    if ( /* FNF_dest == DEST_NONE || */ raw_len < FANET_HEADER_SIZE)
-        return;
-
-    /* Parse FANET header (4 bytes) */
-    uint8_t type = raw[0] & 0x3F;
-
-    uint8_t vendor = raw[1];
-    uint16_t address = raw[2] | ((uint16_t)raw[3] << 8);
-
-    /* Calculate actual payload offset - skip extended header if present */
-    bool has_ext = raw[0] & 0x80;
-    bool unicast = false;
-    bool ack_requested = false;
-    size_t payload_offset = FANET_HEADER_SIZE;   /* 4 bytes basic header */
-    if (has_ext && raw_len > payload_offset) {
-        ack_requested = raw[payload_offset] & (1 << 6);
-        unicast = raw[payload_offset] & (1 << 5);
-        payload_offset += 1;                      /* +1 ext header byte */
-        if (unicast)
-            payload_offset += 3;                  /* +3 dest addr bytes */
-    }
-
-    // unicast messages not addressed to us were dropped earlier, in fanet_decode()
-
-    size_t payload_len = (raw_len > payload_offset) ? raw_len - payload_offset : 0;
-
-    /* Build #FNF sentence into NMEABuffer */
-    int len = snprintf(NMEABuffer, sizeof(NMEABuffer)-1, "#FNF %X,%X,%X,%X,%X,%X,%s",
-        (unsigned)vendor,       /* src_manufacturer */
-        (unsigned)address,      /* src_id */
-        (unsigned)(unicast ? 0 : 1),  /* 1=broadcast, 0=unicast */
-        0,                      /* signature (not used in SoftRF) */
-        (unsigned)type,         /* FANET frame type */
-        (unsigned)payload_len,  /* payload length */
-        bytes2Hex(&raw[payload_offset], payload_len));
-
-    //NMEABuffer[len++] = '\n';
-    NMEABuffer[len] = '\0';
-
-    NMEA_Out_to_FNF_dest(NMEABuffer, len);
-
-    if (settings->debug_flags)
-        Serial.println(NMEABuffer);
+  FNF_reply(text, strlen(text));
 }
 
-/*
- * Parse #FNG command: set ground tracking type
- * Format: #FNG groundType\r\n
- * groundType: single hex digit 0-F
- */
-void FN_process_FNG(const char *args)
+static uint8_t FNF_hex_digit(char c)
 {
-    unsigned int gtype = 0;
-    Serial.print("FNG: raw args='");
-    Serial.print(args);
-    Serial.println("'");
-    if (sscanf(args, "%1X", &gtype) == 1  && (gtype==GROUND_STATUS_INITIAL ||
-         (gtype>=GROUND_STATUS_NEED_RIDE && gtype<=GROUND_STATUS_DISTRESS && (gtype!=10 && gtype!=11)))) {
-        ground_status = (uint8_t)gtype;
-        if (gtype != GROUND_STATUS_INITIAL)
-            ThisAircraft.airborne = 0;  /* explicit ground command - force ground mode */
-        /* Distress ground types trigger SOS message transmission */
-        NMEA_Out_to_FNF_dest("#FNR OK", 8);
-        Serial.print("FNG: ground type=0x");
-        Serial.print(gtype, HEX);
-        Serial.print((gtype >= GROUND_STATUS_NEED_MED) ? " (distress)" : "");
-        Serial.println();
-
-    } else {
-        NMEA_Out_to_FNF_dest("#FNR ERR,22,Bad ground type", 28);
-        Serial.print("FNG: bad ground type=");
-        Serial.println(gtype, HEX);
-    }
+  if (c >= '0' && c <= '9') return c - '0';
+  if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+  if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+  return 0xFF;
 }
 
-/* Pending ACK tracking for unicast messages sent via #FNT */
-static uint8_t  fnf_ack_pending_mfr = 0;
-static uint16_t fnf_ack_pending_id  = 0;
-static uint32_t fnf_ack_pending_ms  = 0;
-#define FNF_ACK_TIMEOUT_MS  6000
-   // - was 15000, but with the "fast lane" scheduling of messages can make this quicker
-   // - could be as short as 3000, but leave time for a position message to be sent first
-
-/* Retransmission of unicast ACK-required frames when no ACK arrives in time.
- * Original frame is kept so it can be re-queued unchanged (same payload,
- * so the recipient's dedup logic still recognizes it as the same message). */
-#define FNF_ACK_MAX_RESENDS   2   /* additional attempts beyond the original TX */
-static uint8_t  fnf_ack_pending_frame[MAX_PKT_SIZE];
-static size_t   fnf_ack_pending_frame_len = 0;
-static uint8_t  fnf_ack_resends_left = 0;
-
-/*
- * Parse #FNT command: transmit a FANET frame
- * Format: #FNT type,dest_manufacturer,dest_id,forward,ack_required,length,payload[,signature]\r\n
- * All values in hex.
- *
- * FANET header layout:
- *   Byte 0: [7] ext_header, [6] forward, [5-0] type
- *   Bytes 1-3: src manufacturer(1) + src address(2, LE)
- *   Byte 4 (if ext_header): [7-6] ACK, [5] unicast, [4] signature, [3-0] reserved
- *   Bytes 5-7 (if unicast): dest manufacturer(1) + dest address(2, LE)
- */
-void FN_process_FNT(const char *args)
+static bool FNF_decode_hex(const char *text, uint8_t *output, size_t length)
 {
-    unsigned int type, dest_mfr, dest_id, fwd, ack, plen;
-    int consumed = 0;
-
-    if (sscanf(args, "%X,%X,%X,%X,%X,%X,%n",
-               &type, &dest_mfr, &dest_id, &fwd, &ack, &plen, &consumed) < 6) {
-        NMEA_Out_to_FNF_dest("#FNR ERR,22,Parse error", 24);
-        Serial.println("#FNT Parse error");
-        return;
-    }
-
-    bool unicast = (dest_mfr != 0 || dest_id != 0);
-    bool need_ext = (unicast || ack);
-
-    /* Calculate header size */
-    size_t hdr_size = FANET_HEADER_SIZE;         /* 4 bytes basic */
-    if (need_ext) hdr_size += 1;                 /* +1 extended header byte */
-    if (unicast)  hdr_size += 3;                 /* +3 dest address bytes */
-
-    if (hdr_size + plen >= MAX_PKT_SIZE) {
-        NMEA_Out_to_FNF_dest("#FNR ERR,21,Frame too long", 27);
-        Serial.println("#FNT Frame too long");
-        return;
-    }
-
-    /* Parse hex payload */
-    const char *hex = args + consumed;
-    size_t hex_len = strlen(hex);
-
-    /* The declared length must match the actual hex payload present -
-     * otherwise a truncated line (e.g. app/BLE bug) would silently
-     * transmit a short or garbage frame instead of being rejected. */
-    if (hex_len != (size_t)plen * 2) {
-        char buf[64];
-        int len = snprintf(buf, sizeof(buf),
-                            "#FNR ERR,23,Length mismatch %u!=%u",
-                            (unsigned)hex_len, (unsigned)(plen * 2));
-        NMEA_Out_to_FNF_dest(buf, len);
-        Serial.print("FNT: length mismatch, declared plen=");
-        Serial.print(plen);
-        Serial.print(" (");
-        Serial.print(plen * 2);
-        Serial.print(" hex chars) but got ");
-        Serial.print(hex_len);
-        Serial.println(" hex chars - rejecting");
-        return;
-    }
-
-    //uint8_t frame[MAX_PKT_SIZE];
-    uint8_t *frame = fn_tx_pending_buf;
-    fn_tx_pending_len = 0;
-
-    /* Build FANET header */
-    frame[0] = (type & 0x3F) | ((fwd ? 1 : 0) << 6) | (need_ext ? 0x80 : 0);
-    uint32_t id = ThisAircraft.addr;
-    frame[1] = (id >> 16) & 0xFF;    /* src vendor */
-    frame[2] = id & 0xFF;            /* src address low */
-    frame[3] = (id >> 8) & 0xFF;     /* src address high */
-
-    size_t pos = FANET_HEADER_SIZE;
-
-    if (need_ext) {
-        uint8_t ext = 0;
-        if (ack)     ext |= (1 << 6);    /* ACK requested (value=1) */
-        if (unicast) ext |= (1 << 5);    /* unicast */
-        frame[pos++] = ext;
-    }
-
-    if (unicast) {
-        frame[pos++] = (uint8_t)(dest_mfr & 0xFF);
-        frame[pos++] = (uint8_t)(dest_id & 0xFF);
-        frame[pos++] = (uint8_t)((dest_id >> 8) & 0xFF);
-    }
-
-    if (hex2bytes(hex, &frame[pos], plen) == false) {
-            NMEA_Out_to_FNF_dest("#FNR ERR,22,Bad payload hex", 28);
-            Serial.println("#FNT Bad payload hex");
-            return;
-    }
-
-    size_t frame_len = pos + plen;
-
-    /* Queue for transmission via RF */
-    Serial.print("FNT: TX Type ");
-    Serial.print(type);
-    Serial.print(" len=");
-    Serial.print(frame_len);
-    if (unicast) {
-        Serial.print(" to ");
-        Serial.print(dest_mfr, HEX);
-        Serial.print(",");
-        Serial.print(dest_id, HEX);
-    } else {
-        Serial.print(" broadcast");
-    }
-    Serial.print(" ack=");
-    Serial.println(ack);
-
-    /* Log the payload as received from the app (hex + printable ASCII),
-     * as handed to us, before any radio TX - so a report of a truncated
-     * or garbled message can be checked against what the app actually
-     * sent, without needing to enable DEBUG_BLE_TX and decode by hand. */
-    Serial.print("FNT: payload[");
-    Serial.print(plen);
-    Serial.print("]=");
-    Serial.write((const uint8_t *)hex, hex_len);
-    Serial.print(" \"");
-    Serial.print(filter_printable((const unsigned char *) &frame[pos], plen));
-    Serial.println("\"");
-
-    /* Queue for transmission in next available FANET TX slot */
-    //memcpy(fn_tx_pending_buf, frame, frame_len);
-    fn_tx_pending_len = frame_len;
-
-    /* If ACK requested for unicast, track it so we can match incoming ACK,
-     * and keep a copy of the frame so we can resend it on timeout. */
-    if (ack && unicast) {
-        fnf_ack_pending_mfr = (uint8_t)dest_mfr;
-        fnf_ack_pending_id  = (uint16_t)dest_id;
-        fnf_ack_pending_ms  = millis();
-        memcpy(fnf_ack_pending_frame, frame, frame_len);
-        fnf_ack_pending_frame_len = frame_len;
-        fnf_ack_resends_left = FNF_ACK_MAX_RESENDS;
-    }
-
-    NMEA_Out_to_FNF_dest("#FNR OK", 8);
+  for (size_t i = 0; i < length; i++) {
+    uint8_t hi = FNF_hex_digit(text[i * 2]);
+    uint8_t lo = FNF_hex_digit(text[i * 2 + 1]);
+    if (hi == 0xFF || lo == 0xFF) return false;
+    output[i] = (hi << 4) | lo;
+  }
+  return text[length * 2] == '\0';
 }
 
-/*
- * Check incoming FANET ACK packets (Type 0 or 3) addressed to us.
- * If it matches an ACK we're waiting for, clear the pending status.
- * Called from fanet_decode().
- */
-void FN_check_ack(uint8_t sender_mfr, uint16_t sender_id, uint8_t type)
+static bool FNF_parse_fnt_header(const char *args, unsigned long fields[6],
+                                 const char **payload)
 {
-    /* Only forward ACK to app if we're actually waiting for one (from #FNT with ack) */
-    if (fnf_ack_pending_ms != 0 &&
-        sender_mfr == fnf_ack_pending_mfr && sender_id == fnf_ack_pending_id) {
-        Serial.print("FN_check_ack: type ");
-        Serial.print(type);
-        Serial.print(" - matches pending ACK for ");
-        Serial.print(sender_mfr, HEX);
-        Serial.print(",");
-        Serial.println(sender_id, HEX);
-        if (type == 0) {              // send #FNR ACK only if not also sending #FNF
-            char buf[32];
-            int len = snprintf(buf, sizeof(buf), "#FNR ACK,%X,%X",
-                         (unsigned)sender_mfr, (unsigned)sender_id);
-            NMEA_Out_to_FNF_dest(buf, len);
-        }
-        // clear the waiting for an ack, even on type 3
-        fnf_ack_pending_ms = 0;
-        fnf_ack_pending_frame_len = 0;
-    } else if (type == 0) {
-        Serial.print("FN_check_ack: ignoring unsolicited type 0 ACK from ");
-        Serial.print(sender_mfr, HEX);
-        Serial.print(",");
-        Serial.println(sender_id, HEX);
-    }
+  const char *cursor = args;
+  for (size_t i = 0; i < 6; i++) {
+    if (!isxdigit((unsigned char) *cursor)) return false;
+    errno = 0;
+    char *end = NULL;
+    fields[i] = strtoul(cursor, &end, 16);
+    if (end == cursor || errno == ERANGE || *end != ',') return false;
+    cursor = end + 1;
+  }
+  *payload = cursor;
+  return true;
 }
 
-/*
- * Check for ACK timeout - called periodically from NMEA_Export().
- * If we've been waiting for an ACK longer than FNF_ACK_TIMEOUT_MS:
- *   - if resend attempts remain, re-queue the original frame for TX and restart the
- *     timeout (up to FNF_ACK_MAX_RESENDS extra attempts, every FNF_ACK_TIMEOUT_MS);
- *   - otherwise give up and send #FNR NACK to XCGuide.
- */
-void FN_check_ack_timeout()
+static void FNF_send_syc_reply(char *command)
 {
-    if (FNF_dest == DEST_NONE || fnf_ack_pending_ms == 0)
-        return;
+  char reply[64];
 
-    if ((millis() - fnf_ack_pending_ms) >= FNF_ACK_TIMEOUT_MS) {
-        if (fnf_ack_resends_left > 0 && fnf_ack_pending_frame_len > 0) {
-            fnf_ack_resends_left--;
-            Serial.print("FN_check_ack_timeout: no ACK, resending (");
-            Serial.print(fnf_ack_resends_left);
-            Serial.println(" attempt(s) left)");
-            memcpy(fn_tx_pending_buf, fnf_ack_pending_frame, fnf_ack_pending_frame_len);
-            fn_tx_pending_len = fnf_ack_pending_frame_len;
-            fnf_ack_pending_ms = millis();   /* restart timeout window */
-        } else {
-            char buf[32];
-            int len = snprintf(buf, sizeof(buf), "#FNR NACK,%X,%X",
-                               (unsigned)fnf_ack_pending_mfr, (unsigned)fnf_ack_pending_id);
-            NMEA_Out_to_FNF_dest(buf, len);
-            fnf_ack_pending_ms = 0;
-            fnf_ack_pending_frame_len = 0;
+  if (!strcmp(command, "VER?")) {
+    FNF_reply_text("#SYC VER=v008.1");
+  } else if (!strcmp(command, "FNTPWR?")) {
+    FNF_reply_text("#SYC FNTPWR=14");
+  } else if (!strcmp(command, "RFMODE?")) {
+    int len = snprintf(reply, sizeof(reply), "#SYC RFMODE=%u", fnf_rfmode);
+    FNF_reply(reply, len);
+  } else if (!strcmp(command, "NAME?")) {
+    int len = snprintf(reply, sizeof(reply), "#SYC NAME=%.*s",
+                       (int) sizeof(ThisAircraft.callsign),
+                       (const char *) ThisAircraft.callsign);
+    FNF_reply(reply, len);
+  } else if (!strcmp(command, "AIRMODE?")) {
+    int len = snprintf(reply, sizeof(reply), "#SYC AIRMODE=%u",
+                       fnf_airmode);
+    FNF_reply(reply, len);
+  } else if (!strcmp(command, "TYPE?")) {
+    int len = snprintf(reply, sizeof(reply), "#SYC TYPE=%u",
+                       fanet_aircraft_type_encode(ThisAircraft.aircraft_type));
+    FNF_reply(reply, len);
+  } else {
+    char *equals = strchr(command, '=');
+    if (equals) {
+      *equals = '\0';
+      const char *value = equals + 1;
+      if (!strcmp(command, "NAME")) {
+        memset(ThisAircraft.callsign, 0, sizeof(ThisAircraft.callsign));
+        strncpy((char *) ThisAircraft.callsign, value,
+                sizeof(ThisAircraft.callsign));
+      } else if (!strcmp(command, "AIRMODE")) {
+        char *end = NULL;
+        unsigned long mode = strtoul(value, &end, 10);
+        fnf_airmode = end != value && *end == '\0' && mode == 1 ? 1 : 0;
+        Wind_set_airmode(fnf_airmode);
+      } else if (!strcmp(command, "TYPE")) {
+        char *end = NULL;
+        unsigned long type = strtoul(value, &end, 10);
+        if (end != value && *end == '\0' && type <= 7) {
+          ThisAircraft.aircraft_type = fanet_aircraft_type_decode(type);
         }
+      } else if (!strcmp(command, "RFMODE")) {
+        char *end = NULL;
+        unsigned long mode = strtoul(value, &end, 10);
+        if (end != value && *end == '\0') fnf_rfmode = mode & 0x0F;
+      }
+      FNF_reply_text("#SYC OK");
+      *equals = '=';
     }
+  }
 }
 
-/*
- * Process incoming #SYC commands from XCGuide (handshake/config protocol).
- * Any #SYC command triggers FNF mode (XCGuide may send FNTPWR? before VER?).
- * Queries are replied to, settings are acknowledged.
- */
-bool SYC_process_command(char *buf, int len)
+static bool FNF_process_fnt(const char *args)
 {
-    if (len < 8 /* || buf[0] != '#' || buf[1] != 'S' */ || buf[2] != 'Y' || buf[3] != 'C')
-        return false;
-
-    /* Strip trailing \r\n */
-    while (len > 0 && (buf[len-1] == '\r' || buf[len-1] == '\n'))
-        len--;
-    buf[len] = '\0';
-
-    char *arg = buf + 5;  /* skip "#SYC " */
-
-    /* Any #SYC command from XCGuide enables FNF mode - it may send
-     * FNTPWR? or other queries before VER?, so don't wait for VER?. */
-    if (FNF_dest == DEST_NONE) {
-        FNF_dest = NMEA_Source;
-        Serial.println("FNF enabled by #SYC handshake");
-    }
-
-    if (strcmp(arg, "VER?") == 0) {
-        NMEA_Out_to_FNF_dest("#SYC VER=v008.1", 16);
-        Serial.println("#SYC VER");
-        return true;
-    }
-    if (strcmp(arg, "FNTPWR?") == 0) {
-        NMEA_Out_to_FNF_dest("#SYC FNTPWR=14", 15);
-        Serial.println("#SYC FNTPWR");
-        return true;
-    }
-    if (strcmp(arg, "RFMODE?") == 0) {
-        char reply[32];
-        int rlen = snprintf(reply, sizeof(reply), "#SYC RFMODE=%u", fnf_rfmode);
-        NMEA_Out_to_FNF_dest(reply, rlen);
-        Serial.println("#SYC RFMODE");
-        return true;
-    }
-    if (strcmp(arg, "NAME?") == 0) {
-        char reply[64];
-        //const char *name = fnf_session_name[0] ? fnf_session_name : settings->callsign;
-        const char *name = settings->callsign;
-        int rlen = snprintf(reply, sizeof(reply), "#SYC NAME=%s", name);
-        NMEA_Out_to_FNF_dest(reply, rlen);
-        Serial.println("#SYC NAME");
-        return true;
-    }
-    if (strcmp(arg, "AIRMODE?") == 0) {
-        char reply[32];
-        int rlen = snprintf(reply, sizeof(reply), "#SYC AIRMODE=%u", fnf_airmode);
-        NMEA_Out_to_FNF_dest(reply, rlen);
-        Serial.println("#SYC AIRMODE");
-        return true;
-    }
-    if (strcmp(arg, "TYPE?") == 0) {
-        char reply[32];
-        int rlen = snprintf(reply, sizeof(reply), "#SYC TYPE=%u",
-                            AT_TO_FANET(ThisAircraft.aircraft_type));
-        NMEA_Out_to_FNF_dest(reply, rlen);
-        Serial.println("#SYC TYPE");
-        return true;
-    }
-
-    /* Statements with '=' - parse known settings, acknowledge all */
-    if (strchr(arg, '=') != NULL) {
-        char *eq = strchr(arg, '=');
-        *eq = '\0';
-        const char *val = eq + 1;
-
-        if (strcmp(arg, "NAME") == 0) {
-            //strncpy(fnf_session_name, val, sizeof(fnf_session_name) - 1);
-            strncpy(settings->callsign, val, sizeof(settings->callsign) - 1);
-            //fnf_session_name[sizeof(fnf_session_name) - 1] = '\0';
-            settings->callsign[sizeof(settings->callsign) - 1] = '\0';
-            //Serial.printf("FNF session name set: %s\n", fnf_session_name);
-            Serial.printf("FNF session name set: %s\n", settings->callsign);
-        }
-        else if (strcmp(arg, "AIRMODE") == 0) {
-            uint8_t mode = (uint8_t)atoi(val);
-            fnf_airmode = (mode == 1) ? 1 : 0;
-            if (fnf_airmode) {
-                ThisAircraft.airborne = 1;
-                // - this may not stick, Wind.cpp this_airborne() will change it
-                ground_status = GROUND_STATUS_AIRBORNE;
-            }
-            Serial.printf("FNF airmode set: %u\n", fnf_airmode);
-        }
-        else if (strcmp(arg, "TYPE") == 0) {
-            uint8_t ftype = (uint8_t)atoi(val);
-            if (ftype <= 7) {
-                ThisAircraft.aircraft_type = AT_FROM_FANET(ftype);
-                Serial.printf("FNF aircraft type set: FANET %u -> SoftRF %u\n",
-                              ftype, ThisAircraft.aircraft_type);
-            }
-        }
-        else if (strcmp(arg, "RFMODE") == 0) {
-            uint8_t mode = (uint8_t)atoi(val);
-            fnf_rfmode = mode & 0x0F;
-            // - this is not actually used, no effect on SoftRF behavior
-            Serial.printf("FNF rfmode set: %u\n", fnf_rfmode);
-        }
-
-        *eq = '=';  /* restore buffer */
-        NMEA_Out_to_FNF_dest("#SYC OK", 8);
-        return true;
-    }
-
+  if (!rf_chip || !RF_protocol_enabled(RF_PROTOCOL_FANET) ||
+      settings->txpower == RF_TX_POWER_OFF) {
+    FNF_reply_text("#FNR ERR,25,FANET TX unavailable");
     return false;
-}
+  }
 
-/*
- * Process incoming #FN commands received from BLE
- * Returns true if the line was handled as an #FN command.
- */
-bool FN_process_command(char *buf, int len)
-{
-    if (len < 5 /* || buf[0] != '#' || buf[1] != 'F' */ || buf[2] != 'N')
-        return false;
-
-    /* First #FN command from BLE enables FNF mode (app handshake) */
-    if (FNF_dest == DEST_NONE) {
-        FNF_dest = NMEA_Source;
-        Serial.println("FNF enabled by #FN command");
-    }
-
-    /* Strip trailing \r\n */
-    while (len > 0 && (buf[len-1] == '\r' || buf[len-1] == '\n'))
-        len--;
-    buf[len] = '\0';
-
-    if (buf[3] == 'G' && len >= 5) {
-        FN_process_FNG(buf + 4 + (buf[4] == ' ' ? 1 : 0));
-        return true;
-    }
-    if (buf[3] == 'T' && buf[4] == ' ' && len > 5) {
-        Serial.print("FN_cmd: received #FNT len=");
-        Serial.println(len);
-        FN_process_FNT(buf + 5);
-        return true;
-    }
-
+  unsigned long fields[6];
+  const char *hex;
+  if (!FNF_parse_fnt_header(args, fields, &hex) ||
+      fields[0] > 0x3F || fields[1] > 0xFF || fields[2] > 0xFFFF ||
+      fields[3] > 1 || fields[4] > 1 || fields[5] > MAX_PKT_SIZE) {
+    FNF_reply_text("#FNR ERR,22,Parse error");
     return false;
+  }
+
+  unsigned long type = fields[0];
+  unsigned long dest_mfr = fields[1];
+  unsigned long dest_id = fields[2];
+  unsigned long forward = fields[3];
+  unsigned long ack = fields[4];
+  unsigned long payload_len = fields[5];
+  bool unicast = dest_mfr != 0 || dest_id != 0;
+  bool extended = unicast || ack;
+  size_t header_len = FANET_HEADER_SIZE + (extended ? 1 : 0) +
+                      (unicast ? 3 : 0);
+  if (header_len + payload_len > MAX_PKT_SIZE) {
+    FNF_reply_text("#FNR ERR,21,Frame too long");
+    return false;
+  }
+
+  if (strlen(hex) != payload_len * 2) {
+    FNF_reply_text("#FNR ERR,23,Length mismatch");
+    return false;
+  }
+  if (tx_frame_len != 0 ||
+      (ack && unicast && pending_ack_frame_len != 0)) {
+    FNF_reply_text("#FNR ERR,24,TX busy");
+    return false;
+  }
+
+  tx_frame[0] = (type & 0x3F) | (forward ? 0x40 : 0) |
+                (extended ? 0x80 : 0);
+  tx_frame[1] = (ThisAircraft.addr >> 16) & 0xFF;
+  tx_frame[2] = ThisAircraft.addr & 0xFF;
+  tx_frame[3] = (ThisAircraft.addr >> 8) & 0xFF;
+  size_t offset = FANET_HEADER_SIZE;
+
+  if (extended) {
+    tx_frame[offset++] = (ack ? 0x40 : 0) | (unicast ? 0x20 : 0);
+  }
+  if (unicast) {
+    tx_frame[offset++] = dest_mfr;
+    tx_frame[offset++] = dest_id & 0xFF;
+    tx_frame[offset++] = (dest_id >> 8) & 0xFF;
+  }
+  if (!FNF_decode_hex(hex, tx_frame + offset, payload_len)) {
+    FNF_reply_text("#FNR ERR,22,Bad payload hex");
+    return false;
+  }
+
+  tx_frame_len = header_len + payload_len;
+  if (ack && unicast) {
+    pending_ack_mfr = dest_mfr;
+    pending_ack_id = dest_id;
+    waiting_for_ack = false;
+    pending_ack_resends = FNF_ACK_RESENDS;
+    pending_ack_frame_len = tx_frame_len;
+    memcpy(pending_ack_frame, tx_frame, tx_frame_len);
+  }
+
+  FNF_reply_text("#FNR OK");
+  return true;
 }
 
-#endif  // INCLUDE_FNF
+bool FNF_process_command(char *line, size_t length, uint8_t source)
+{
+  char command[FNF_LINE_SIZE];
+  if (!line || length == 0 || length >= sizeof(command) || line[0] != '#') {
+    return false;
+  }
 
+  memcpy(command, line, length);
+  while (length > 0 &&
+         (command[length - 1] == '\r' || command[length - 1] == '\n')) {
+    length--;
+  }
+  command[length] = '\0';
+
+  bool is_syc = strncmp(command, "#SYC ", 5) == 0;
+  bool is_fng = strncmp(command, "#FNG", 4) == 0;
+  bool is_fnt = strncmp(command, "#FNT ", 5) == 0;
+  if (!is_syc && !is_fng && !is_fnt) return false;
+  if (source == NMEA_OFF) return false;
+
+  if (fnf_dest == NMEA_OFF) {
+    fnf_dest = source;
+  }
+
+  if (is_syc) {
+    FNF_send_syc_reply(command + 5);
+    return true;
+  }
+  if (is_fng) {
+    char *args = command + 4;
+    while (*args == ' ') args++;
+    char *end = NULL;
+    unsigned long ground_type = strtoul(args, &end, 16);
+    bool valid_ground_type = ground_type == 0 ||
+      (ground_type >= 8 && ground_type <= 14 &&
+       ground_type != 10 && ground_type != 11);
+    if (end == args || *end != '\0' || !valid_ground_type) {
+      FNF_reply_text("#FNR ERR,22,Bad ground type");
+    } else {
+      Wind_set_airmode(ground_type == 0 ? 0 : 2);
+      FNF_reply_text("#FNR OK");
+    }
+    return true;
+  }
+  return FNF_process_fnt(command + 5);
+}
+
+bool FNF_process_byte(uint8_t value, uint8_t source)
+{
+  struct Input {
+    char line[FNF_LINE_SIZE];
+    size_t length;
+    bool active;
+    bool overflow;
+  };
+  static Input inputs[3];
+  Input *input;
+  switch (source) {
+    case NMEA_UART:      input = &inputs[0]; break;
+    case NMEA_USB:       input = &inputs[1]; break;
+    case NMEA_BLUETOOTH: input = &inputs[2]; break;
+    default:             return false;
+  }
+
+  if (!input->active) {
+    if (value != '#') return false;
+    input->active = true;
+    input->overflow = false;
+    input->length = 0;
+  }
+
+  if (!input->overflow) {
+    if (input->length < sizeof(input->line) - 1) {
+      input->line[input->length++] = value;
+    } else {
+      input->overflow = true;
+    }
+  }
+
+  if (value == '\n') {
+    if (input->overflow) {
+      const char error[] = "#FNR ERR,21,Command too long";
+      NMEA_Out(source, (byte *) error, sizeof(error) - 1, true);
+    } else {
+      FNF_process_command(input->line, input->length, source);
+    }
+    input->active = false;
+    input->length = 0;
+  }
+  return true;
+}
+
+static void FNF_ack_received(uint8_t manufacturer, uint16_t address,
+                             uint8_t type)
+{
+  if (!waiting_for_ack || manufacturer != pending_ack_mfr ||
+      address != pending_ack_id) {
+    return;
+  }
+  if (type == 0) {
+    char reply[32];
+    int len = snprintf(reply, sizeof(reply), "#FNR ACK,%X,%X",
+                       manufacturer, address);
+    FNF_reply(reply, len);
+  }
+  if (tx_frame_len == pending_ack_frame_len &&
+      memcmp(tx_frame, pending_ack_frame, tx_frame_len) == 0) {
+    tx_frame_len = 0;
+  }
+  waiting_for_ack = false;
+  pending_ack_frame_len = 0;
+}
+
+bool FNF_process_frame(const uint8_t *frame, size_t length)
+{
+  if (!frame || length < FANET_HEADER_SIZE || length > MAX_PKT_SIZE) {
+    return false;
+  }
+
+  uint8_t type = frame[0] & 0x3F;
+  uint8_t manufacturer = frame[1];
+  uint16_t address = frame[2] | ((uint16_t) frame[3] << 8);
+  if ((((uint32_t) manufacturer << 16) | address) == ThisAircraft.addr) {
+    return false;
+  }
+  bool extended = (frame[0] & 0x80) != 0;
+  bool unicast = false;
+  bool ack_requested = false;
+  size_t offset = FANET_HEADER_SIZE;
+
+  if (extended) {
+    if (length <= offset) return false;
+    ack_requested = (frame[offset] & 0x40) != 0;
+    unicast = (frame[offset] & 0x20) != 0;
+    offset++;
+    if (unicast) {
+      if (length < offset + 3) return false;
+      uint32_t destination = ((uint32_t) frame[offset] << 16) |
+                             ((uint16_t) frame[offset + 1]) |
+                             ((uint16_t) frame[offset + 2] << 8);
+      if (destination != ThisAircraft.addr) return false;
+      offset += 3;
+    }
+  }
+
+  if (type == 0) {
+    if (unicast) FNF_ack_received(manufacturer, address, type);
+    return false;
+  }
+  if (unicast && type == 3) FNF_ack_received(manufacturer, address, type);
+
+  if (ack_requested && unicast && !ack_frame_pending) {
+    uint32_t local_addr = ThisAircraft.addr;
+    ack_frame[0] = 0x80;
+    ack_frame[1] = (local_addr >> 16) & 0xFF;
+    ack_frame[2] = local_addr & 0xFF;
+    ack_frame[3] = (local_addr >> 8) & 0xFF;
+    ack_frame[4] = 0x20;
+    ack_frame[5] = manufacturer;
+    ack_frame[6] = address & 0xFF;
+    ack_frame[7] = address >> 8;
+    ack_frame_pending = true;
+  }
+
+  if (fnf_dest == NMEA_OFF) return false;
+
+  size_t payload_len = length - offset;
+  char output[FNF_LINE_SIZE];
+  int used = snprintf(output, sizeof(output), "#FNF %X,%X,%X,0,%X,%X,",
+                      manufacturer, address, unicast ? 0 : 1, type,
+                      (unsigned) payload_len);
+  if (used < 0 || (size_t) used >= sizeof(output) ||
+      payload_len > (sizeof(output) - (size_t) used - 1) / 2) {
+    return false;
+  }
+  for (size_t i = 0; i < payload_len; i++) {
+    snprintf(output + used + i * 2, sizeof(output) - used - i * 2,
+             "%02X", frame[offset + i]);
+  }
+  used += payload_len * 2;
+  FNF_reply(output, used);
+  return true;
+}
+
+bool FNF_is_destination(uint8_t destination)
+{
+  return fnf_dest != NMEA_OFF && fnf_dest == destination;
+}
+
+size_t FNF_load_pending(uint8_t *buffer, size_t capacity)
+{
+  if (!buffer || settings->txpower == RF_TX_POWER_OFF) return 0;
+
+  const uint8_t *frame = NULL;
+  size_t length = 0;
+  current_tx_slot = FNF_TX_NONE;
+
+  if (ack_frame_pending) {
+    frame = ack_frame;
+    length = sizeof(ack_frame);
+    current_tx_slot = FNF_TX_ACK;
+  } else if (tx_frame_len > 0) {
+    frame = tx_frame;
+    length = tx_frame_len;
+    current_tx_slot = FNF_TX_MESSAGE;
+  }
+
+  if (!frame || length > capacity) {
+    current_tx_slot = FNF_TX_NONE;
+    return 0;
+  }
+  memcpy(buffer, frame, length);
+  return length;
+}
+
+void FNF_tx_sent(void)
+{
+  if (current_tx_slot == FNF_TX_ACK) {
+    ack_frame_pending = false;
+  } else if (current_tx_slot == FNF_TX_MESSAGE) {
+    if (pending_ack_frame_len == tx_frame_len &&
+        memcmp(tx_frame, pending_ack_frame, tx_frame_len) == 0) {
+      waiting_for_ack = true;
+      pending_ack_ms = millis();
+    }
+    tx_frame_len = 0;
+  }
+  current_tx_slot = FNF_TX_NONE;
+}
+
+void FNF_tx_failed(void)
+{
+  Serial.println(F("FNF: radio transmission failed"));
+  if (current_tx_slot == FNF_TX_ACK) {
+    ack_frame_pending = false;
+  } else if (current_tx_slot == FNF_TX_MESSAGE) {
+    if (pending_ack_frame_len == tx_frame_len &&
+        memcmp(tx_frame, pending_ack_frame, tx_frame_len) == 0) {
+      waiting_for_ack = false;
+      pending_ack_frame_len = 0;
+    }
+    tx_frame_len = 0;
+    FNF_reply_text("#FNR ERR,26,Radio TX failed");
+  }
+  current_tx_slot = FNF_TX_NONE;
+}
+
+void FNF_loop(void)
+{
+  if (fnf_dest == NMEA_OFF || !waiting_for_ack ||
+      millis() - pending_ack_ms < FNF_ACK_TIMEOUT_MS) {
+    return;
+  }
+
+  if (pending_ack_resends > 0 && pending_ack_frame_len > 0 &&
+      tx_frame_len == 0) {
+    memcpy(tx_frame, pending_ack_frame, pending_ack_frame_len);
+    tx_frame_len = pending_ack_frame_len;
+    pending_ack_resends--;
+    return;
+  }
+
+  if (pending_ack_resends == 0 && tx_frame_len == 0) {
+    char reply[32];
+    int len = snprintf(reply, sizeof(reply), "#FNR NACK,%X,%X",
+                       pending_ack_mfr, pending_ack_id);
+    FNF_reply(reply, len);
+    waiting_for_ack = false;
+    pending_ack_frame_len = 0;
+  }
+}
+
+#endif

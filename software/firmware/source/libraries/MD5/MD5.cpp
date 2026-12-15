@@ -6,12 +6,9 @@
  * 				See https://github.com/tzikis/ArduinoMD5
  */
 
-// modified to avoid malloc - the MD5_CTX structure is allocated in the outside world
-
 #include "MD5.h"
-
-//namespace MD5
-//{
+namespace MD5
+{
 
 MD5::MD5()
 {
@@ -19,18 +16,17 @@ MD5::MD5()
 	return;
 }
 
-char* MD5::make_digest(MD5_CTX *ctxBuf)
+char* MD5::make_digest(const unsigned char *digest, int len) /* {{{ */
 {
-	unsigned char *hash = ctxBuf->hash;
-	char * md5str = ctxBuf->digest;
+	char * md5str = (char*) malloc(sizeof(char)*(len*2+1));
 	static const char hexits[17] = "0123456789abcdef";
 	int i;
 
-	for (i = 0; i < 16; i++) {
-		md5str[i * 2]       = hexits[hash[i] >> 4];
-		md5str[(i * 2) + 1] = hexits[hash[i] &  0x0F];
+	for (i = 0; i < len; i++) {
+		md5str[i * 2]       = hexits[digest[i] >> 4];
+		md5str[(i * 2) + 1] = hexits[digest[i] &  0x0F];
 	}
-	md5str[32] = '\0';
+	md5str[len * 2] = '\0';
 	return md5str;
 }
 
@@ -83,7 +79,7 @@ char* MD5::make_digest(MD5_CTX *ctxBuf)
  * This processes one or more 64-byte data blocks, but does NOT update
  * the bit counters.  There are no alignment requirements.
  */
-const void *MD5::body(MD5_CTX *ctxBuf, const void *data, size_t size)
+const void *MD5::body(void *ctxBuf, const void *data, size_t size)
 {
 	MD5_CTX *ctx = (MD5_CTX*)ctxBuf;
 	const unsigned char *ptr;
@@ -193,9 +189,9 @@ const void *MD5::body(MD5_CTX *ctxBuf, const void *data, size_t size)
 	return ptr;
 }
 
-void MD5::MD5Init(MD5_CTX *ctxBuf)
+void MD5::MD5Init(void *ctxBuf)
 {
-	MD5_CTX *ctx = ctxBuf;
+	MD5_CTX *ctx = (MD5_CTX*)ctxBuf;
 	ctx->a = 0x67452301;
 	ctx->b = 0xefcdab89;
 	ctx->c = 0x98badcfe;
@@ -204,24 +200,23 @@ void MD5::MD5Init(MD5_CTX *ctxBuf)
 	ctx->lo = 0;
 	ctx->hi = 0;
 
-	memset(ctx->block, 0, sizeof(ctx->block));
-	memset(ctx->buffer, 0, sizeof(ctx->buffer));
+    memset(ctx->block, 0, sizeof(ctx->block));
+    memset(ctx->buffer, 0, sizeof(ctx->buffer));
 }
 
-void MD5::MD5Initialize(MD5_CTX *ctxBuf,
-     const MD5_u32plus a, const MD5_u32plus b, const MD5_u32plus c, const MD5_u32plus d)
+void MD5::MD5Initialize(void *ctxBuf, const MD5_u32plus a,const MD5_u32plus b,const MD5_u32plus c,const MD5_u32plus d)
 {
 	MD5::MD5Init(ctxBuf);
-	MD5_CTX *ctx = ctxBuf;
+	MD5_CTX *ctx = (MD5_CTX*)ctxBuf;
 	ctx->a = a;
 	ctx->b = b;
 	ctx->c = c;
 	ctx->d = d;
 }
 
-void MD5::MD5Update(MD5_CTX *ctxBuf, const void *data, size_t size)
+void MD5::MD5Update(void *ctxBuf, const void *data, size_t size)
 {
-	MD5_CTX *ctx = ctxBuf;
+	MD5_CTX *ctx = (MD5_CTX*)ctxBuf;
 	MD5_u32plus saved_lo;
 	MD5_u32plus used, free;
 
@@ -255,11 +250,10 @@ void MD5::MD5Update(MD5_CTX *ctxBuf, const void *data, size_t size)
 	memcpy(ctx->buffer, data, size);
 }
 
-void MD5::MD5Final(MD5_CTX *ctxBuf)
+void MD5::MD5Final(unsigned char *result, void *ctxBuf)
 {
-	MD5_CTX *ctx = ctxBuf;
+	MD5_CTX *ctx = (MD5_CTX*)ctxBuf;
 	MD5_u32plus used, free;
-	unsigned char *result = ctx->hash;
 
 	used = ctx->lo & 0x3f;
 
@@ -305,28 +299,27 @@ void MD5::MD5Final(MD5_CTX *ctxBuf)
 	result[14] = ctx->d >> 16;
 	result[15] = ctx->d >> 24;
 
-	//memset(ctx, 0, sizeof(*ctx));
-	// do not blank out the result
-	ctx->lo = 0;
-	ctx->hi = 0;
-	memset(ctx->block, 0, sizeof(ctx->block));
-	memset(ctx->buffer, 0, sizeof(ctx->buffer));
+	memset(ctx, 0, sizeof(*ctx));
 }
 
-unsigned char* MD5::make_hash(MD5_CTX *ctxBuf, const char *arg)
+unsigned char* MD5::make_hash(char *arg)
 {
-	MD5Init(ctxBuf);
-	MD5Update(ctxBuf, arg, strlen(arg));
-	MD5Final(ctxBuf);
-	return ctxBuf->hash;
+	MD5_CTX context;
+	unsigned char * hash = (unsigned char *) malloc(16);
+	MD5Init(&context);
+	MD5Update(&context, arg, strlen(arg));
+	MD5Final(hash, &context);
+	return hash;
 }
 
-unsigned char* MD5::make_hash(MD5_CTX *ctxBuf, const char *arg, size_t size)
+unsigned char* MD5::make_hash(char *arg,size_t size)
 {
-	MD5Init(ctxBuf);
-	MD5Update(ctxBuf, arg, size);
-	MD5Final(ctxBuf);
-	return ctxBuf->hash;
+	MD5_CTX context;
+	unsigned char * hash = (unsigned char *) malloc(16);
+	MD5Init(&context);
+	MD5Update(&context, arg, size);
+	MD5Final(hash, &context);
+	return hash;
 }
 
-//}
+}

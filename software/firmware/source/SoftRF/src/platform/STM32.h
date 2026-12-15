@@ -1,6 +1,6 @@
 /*
  * Platform_STM32.h
- * Copyright (C) 2019-2021 Linar Yusupov
+ * Copyright (C) 2019-2026 Linar Yusupov
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -20,8 +20,15 @@
 #ifndef PLATFORM_STM32_H
 #define PLATFORM_STM32_H
 
+#if defined(ARDUINO_ARCH_STM32)
 #include "IPAddress.h"
+#if !defined(ARDUINO_WisDuo_RAK3172_Evaluation_Board)
 #include "stm32yyxx_ll_adc.h"
+#else
+extern char *dtostrf_workaround(double, signed char, unsigned char, char *);
+#define dtostrf dtostrf_workaround
+#endif /* ARDUINO_WisDuo_RAK3172_Evaluation_Board */
+#endif /* ARDUINO_ARCH_STM32 */
 
 /* Maximum of tracked flying objects is now SoC-specific constant */
 #define MAX_TRACKING_OBJECTS    8
@@ -37,11 +44,10 @@
 #define uni_Color(r,g,b)        strip.Color(r,g,b)
 #define color_t                 uint32_t
 
-#define yield()                 ({ })
 #define snprintf_P              snprintf
 #define EEPROM_commit()         {}
 
-#define SerialOutput            Serial1
+inline  void yield()            { };
 
 #define AN3155_BR               115200
 #define AN3155_BITS             SERIAL_8E1
@@ -58,6 +64,7 @@
 #endif
 
 #define ICM20948_ADDRESS        (0x69)
+#define IIS2MDC_ADDRESS         (0x1E) // (0x3D)
 
 enum rst_reason {
   REASON_DEFAULT_RST      = 0,  /* normal startup by power on */
@@ -74,7 +81,14 @@ enum stm32_board_id {
   STM32_TTGO_TWATCH_EB_1_3,
   STM32_TTGO_TWATCH_EB_1_6,
   STM32_TTGO_TMOTION_1_1,
-  STM32_TTGO_TIMPULSE_1_0
+  STM32_TTGO_TIMPULSE_1_0,
+  STM32_OLIMEX_WLE5CC, /* RFO_LP (default), 32 MHz XTAL (10 ppm), VID/PID 15ba:0044 */
+  STM32_EBYTE_E77,     /* RFO_HP, 32 MHz XTAL */
+  STM32_SEEED_E5,      /* RFO_HP, 32 MHz TCXO */
+  STM32_ACSIP_ST50H,   /* a.k.a. "RAK3172-SiP", RFO_HP, 32 MHz TCXO */
+  STM32_RAK_3172_EB,   /* RFO_HP, 32 MHz XTAL (10 ppm) */
+  STM32_LILYGO_T3_1_0, /* RFO_HP, 32 MHz XTAL - V1.0 25-10-13 */
+  STM32_EBYTE_E80_900MBL_02,
 };
 
 enum stm32_boot_action {
@@ -108,8 +122,10 @@ typedef struct stm32_backup_struct {
 /* Primary target hardware (S76G) */
 #if defined(ARDUINO_NUCLEO_L073RZ)
 
-#define swSer                 Serial4
+#define Serial_GNSS_In        Serial4
+#define Serial_GNSS_Out       Serial_GNSS_In
 #define UATSerial             Serial2  /* PA3, PA2 */
+#define SerialOutput          Serial1
 
 /* S76G GNSS is operating at 115200 baud (by default) */
 #define SERIAL_IN_BR          115200
@@ -126,83 +142,19 @@ typedef struct stm32_backup_struct {
 #define SOC_ADC_VOLTAGE_DIV   2.3   // T-Motion has 100k/100k voltage divider
 #define VREFINT               1224  // mV, STM32L073 datasheet value
 
-/* Peripherals */
-#define SOC_GPIO_PIN_CONS_RX  PA10
-#define SOC_GPIO_PIN_CONS_TX  PA9
-
-#define SOC_GPIO_PIN_SWSER_RX PC11
-#define SOC_GPIO_PIN_SWSER_TX PC10
-
-#define SOC_GPIO_PIN_LED      SOC_UNUSED_PIN // PB0
-
-#define SOC_GPIO_PIN_GNSS_RST PB2
-#define SOC_GPIO_PIN_GNSS_LS  PC6
-#define SOC_GPIO_PIN_GNSS_PPS PB5
-#define SOC_GPIO_PIN_STATUS   (hw_info.model == SOFTRF_MODEL_DONGLE ?\
-                                PA0 : SOC_UNUSED_PIN)
-
-#define SOC_GPIO_PIN_BUZZER   (hw_info.model == SOFTRF_MODEL_DONGLE ?\
-                                PA8 : SOC_UNUSED_PIN)
-
-#define SOC_GPIO_PIN_BATTERY  (hw_info.model == SOFTRF_MODEL_DONGLE   ? PB1 :\
-                               hw_info.model == SOFTRF_MODEL_BRACELET ? PC4 :\
-                               SOC_UNUSED_PIN)
-
-/* SPI0 */
-#define SOC_GPIO_PIN_MOSI     PB15
-#define SOC_GPIO_PIN_MISO     PB14
-#define SOC_GPIO_PIN_SCK      PB13
-#define SOC_GPIO_PIN_SS       PB12
-
-/* NRF905 */
-#define SOC_GPIO_PIN_TXE      PB11
-#define SOC_GPIO_PIN_CE       PB8  // NC
-#define SOC_GPIO_PIN_PWR      PB10
-
-/* SX1276 */
-#define SOC_GPIO_PIN_RST      PB10
-#define SOC_GPIO_PIN_DIO0     PB11
-#define SOC_GPIO_PIN_DIO1     PC13
-#define SOC_GPIO_PIN_DIO2     PB9
-#define SOC_GPIO_PIN_DIO3     PB4
-#define SOC_GPIO_PIN_DIO4     PB3
-#define SOC_GPIO_PIN_DIO5     PA15
-
-/* RF antenna switch */
-#define SOC_GPIO_PIN_ANT_RXTX PA1 // 1:Rx, 0:Tx
-
-/* RF clock source */
-#define SOC_GPIO_PIN_TCXO_OE  PD_7
-#define SOC_GPIO_PIN_OSC_SEL  PC1
-
-/* I2C */
-#define SOC_GPIO_PIN_SDA      PB7
-#define SOC_GPIO_PIN_SCL      PB6
-
-/* SPI1 */
-#define SOC_GPIO_SPI1_MOSI    PA7
-#define SOC_GPIO_SPI1_MISO    PA6
-#define SOC_GPIO_SPI1_SCK     PA5
-#define SOC_GPIO_SPI1_SS      PA4
-
-#define TTGO_TIMPULSE_OLED_PIN_RST PA8
-#define TTGO_TIMPULSE_GPIO_PAD_OUT PA0
-#define TTGO_TIMPULSE_GPIO_PAD_PWR PA2
-#define TTGO_TIMPULSE_SENSOR_INT   PB1 // PB0
-#define TTGO_TIMPULSE_GPIO_CHRG    PB8
-#define TTGO_TIMPULSE_VDD_1V8_EN   PB0 /* HIGH - enable 1.8V power supply        */
-#define TTGO_TIMPULSE_GPS_PWR_EN   PA3 /* HIGH - enable GNSS and LS power supply */
-
-/* button */
-//#define SOC_GPIO_PIN_BUTTON   SOC_UNUSED_PIN
-#define SOC_GPIO_PIN_BUTTON   (hw_info.model == SOFTRF_MODEL_BRACELET ? \
-                              TTGO_TIMPULSE_GPIO_PAD_OUT : PC4)
-//#define SOC_GPIO_PIN_BUTTON   PA3
+#include "iomap/LilyGO_TMotion.h"
 
 #define EXCLUDE_WIFI
+#define EXCLUDE_ETHERNET
 #define EXCLUDE_CC13XX
 #define EXCLUDE_TEST_MODE
 
+/*
+ * One of use cases for Dongle Edition is a long term continous operation
+ * from an external USB power source.
+ * Enforce a restart of the device when it's uptime is more than 46 days
+ * to prevent millis() rollover.
+ */
 #define TAKE_CARE_OF_MILLIS_ROLLOVER
 
 #define EXCLUDE_GNSS_UBLOX
@@ -210,12 +162,18 @@ typedef struct stm32_backup_struct {
 #define EXCLUDE_GNSS_MTK
 #define EXCLUDE_GNSS_GOKE
 #define EXCLUDE_GNSS_AT65
+#define EXCLUDE_GNSS_UC65
+#define EXCLUDE_GNSS_AG33
 
 #define USE_OLED                 //  +3.5 kb
 //#define EXCLUDE_OLED_049
 //#define EXCLUDE_OLED_BARO_PAGE
 #define USE_NMEA_CFG             //  +2.5 kb
+#define EXCLUDE_BMP5XX           //  -    kb
+#define EXCLUDE_BME680           //  -    kb
+#define EXCLUDE_BME280AUX        //  -    kb
 #define EXCLUDE_MPL3115A2        //  -  1 kb
+#define EXCLUDE_SPA06            //  -    kb
 #define EXCLUDE_NRF905           //  -  2 kb
 #define EXCLUDE_EGM96            //  - 16 kb
 #define USE_SERIAL_DEEP_SLEEP    //  + 12 kb
@@ -227,76 +185,56 @@ typedef struct stm32_backup_struct {
 //#define USE_OGN_ENCRYPTION
 #define EXCLUDE_LK8EX1
 #define EXCLUDE_IMU
+//#define USE_RADIOLIB
+//#define EXCLUDE_LR11XX
+#define EXCLUDE_LR20XX
+#define EXCLUDE_CC1101
+#define EXCLUDE_SI443X
+#define EXCLUDE_SI446X
+#define EXCLUDE_SX1231
+#define EXCLUDE_SX1280
 
 //#define ENFORCE_S78G
 #define USE_TIME_SLOTS
 
-/* SoftRF/S7xG PFLAU NMEA sentence extension. In use by WebTop adapter */
-#define PFLAU_EXT1_FMT  ",%06X,%d,%d,%d"
-#define PFLAU_EXT1_ARGS ,ThisAircraft.addr,settings->rf_protocol,rx_packets_counter,tx_packets_counter
+/* Experimental */
+#define ENABLE_ADSL              //  +  2 kb
+#if !defined(USE_RADIOLIB)
+#define ENABLE_PROL              //  + 18 kb
+#endif /* USE_RADIOLIB */
 
 /* Secondary target ("Blue pill") */
 #elif defined(ARDUINO_BLUEPILL_F103CB)
 
-#define swSer                 Serial2
+#undef  LED_STATE_ON
+#define LED_STATE_ON          LOW
+
+#if defined(USBCON)
+
+#define Serial_GNSS_In        Serial2
+#define Serial_GNSS_Out       Serial_GNSS_In
 #define UATSerial             Serial3
+#define SerialOutput          Serial1
 
 #define SOC_ADC_VOLTAGE_DIV   1
 #define VREFINT               1200  // mV, STM32F103x8 datasheet value
 
-/* Peripherals */
-#define SOC_GPIO_PIN_CONS_RX  PA10
-#define SOC_GPIO_PIN_CONS_TX  PA9
-
-#define SOC_GPIO_PIN_SWSER_RX PA3
-#define SOC_GPIO_PIN_SWSER_TX PA2
-
-#define SOC_GPIO_PIN_LED      SOC_UNUSED_PIN // PA8
-
-#define SOC_GPIO_PIN_GNSS_PPS PA1
-#define SOC_GPIO_PIN_STATUS   LED_GREEN
-
-#define SOC_GPIO_PIN_BUZZER   PB8
-#define SOC_GPIO_PIN_BATTERY  PB1
-
-#define SOC_GPIO_PIN_RX3      PB11
-#define SOC_GPIO_PIN_TX3      PB10
-
-/* SPI */
-#define SOC_GPIO_PIN_MOSI     PA7
-#define SOC_GPIO_PIN_MISO     PA6
-#define SOC_GPIO_PIN_SCK      PA5
-#define SOC_GPIO_PIN_SS       PA4
-
-/* NRF905 */
-#define SOC_GPIO_PIN_TXE      PB4
-#define SOC_GPIO_PIN_CE       PB3
-#define SOC_GPIO_PIN_PWR      PB5
-
-/* SX1276 (RFM95W) */
-#define SOC_GPIO_PIN_RST      PB5
-#define SOC_GPIO_PIN_DIO0     PB4
-
-/* RF antenna switch */
-#define SOC_GPIO_PIN_ANT_RXTX LMIC_UNUSED_PIN
-
-/* I2C */
-#define SOC_GPIO_PIN_SDA      PB7
-#define SOC_GPIO_PIN_SCL      PB6
-
-/* button */
-#define SOC_GPIO_PIN_BUTTON   SOC_UNUSED_PIN
-//#define SOC_GPIO_PIN_BUTTON   USER_BTN
+#include "iomap/Blue_Pill.h"
 
 #define EXCLUDE_WIFI
+#define EXCLUDE_ETHERNET
 #define EXCLUDE_CC13XX
 #define EXCLUDE_TEST_MODE
+#define EXCLUDE_WATCHOUT_MODE
 
 //#define EXCLUDE_GNSS_UBLOX
 #define EXCLUDE_GNSS_SONY
 #define EXCLUDE_GNSS_MTK
 #define EXCLUDE_GNSS_GOKE
 #define EXCLUDE_GNSS_AT65
+#define EXCLUDE_GNSS_UC65
+#define EXCLUDE_GNSS_AG33
+//#define EXCLUDE_LOG_GNSS_VERSION
 
 /* Component                         Cost */
 /* -------------------------------------- */
@@ -307,13 +245,23 @@ typedef struct stm32_backup_struct {
 #define USE_NMEA_CFG             //  +2.5 kb
 //#define EXCLUDE_BMP180         //  -  1 kb
 //#define EXCLUDE_BMP280         //  -  2 kb
+#define EXCLUDE_BMP5XX           //  -    kb
+#define EXCLUDE_BME680           //  -    kb
+#define EXCLUDE_BME280AUX        //  -    kb
 #define EXCLUDE_MPL3115A2        //  -  1 kb
-//#define EXCLUDE_NRF905         //  -  2 kb
+#define EXCLUDE_SPA06            //  -    kb
+#define EXCLUDE_NRF905           //  -  2 kb
+#define EXCLUDE_UATM             //  -    kb
+#define EXCLUDE_MAVLINK          //  -    kb
 #define EXCLUDE_EGM96            //  - 16 kb
 #define EXCLUDE_LED_RING         //  -    kb
 #define EXCLUDE_SOUND
 #define EXCLUDE_LK8EX1
 #define EXCLUDE_IMU
+#define EXCLUDE_MAG
+#define EXCLUDE_TRAFFIC_FILTER_EXTENSION
+//#define EXCLUDE_AIR7           //  -1.8 kb
+#define EXCLUDE_AIR6
 //#define USE_OGN_RF_DRIVER
 //#define WITH_RFM95
 //#define WITH_RFM69
@@ -322,6 +270,285 @@ typedef struct stm32_backup_struct {
 //#define WITH_SI4X32
 
 //#define USE_TIME_SLOTS
+
+#else
+
+#define Serial_GNSS_In        Serial3
+#define Serial_GNSS_Out       Serial_GNSS_In
+#define UATSerial             Serial1
+#define SerialOutput          Serial1
+
+#define SOC_ADC_VOLTAGE_DIV   1
+#define VREFINT               1200  // mV, STM32F103x8 datasheet value
+
+#include "iomap/Ebyte_E80_900MBL_02.h"
+
+#define EXCLUDE_WIFI
+#define EXCLUDE_ETHERNET
+#define EXCLUDE_CC13XX
+#define EXCLUDE_TEST_MODE
+#define EXCLUDE_WATCHOUT_MODE
+
+//#define EXCLUDE_GNSS_UBLOX
+#define EXCLUDE_GNSS_SONY
+#define EXCLUDE_GNSS_MTK
+#define EXCLUDE_GNSS_GOKE
+#define EXCLUDE_GNSS_AT65
+#define EXCLUDE_GNSS_UC65
+#define EXCLUDE_GNSS_AG33
+#define EXCLUDE_LOG_GNSS_VERSION
+
+/* Component                         Cost */
+/* -------------------------------------- */
+//#define USE_OLED               //  +3.5 kb
+#define EXCLUDE_OLED_BARO_PAGE
+#define EXCLUDE_OLED_049
+#define USE_NMEA_CFG             //  +2.5 kb
+#define EXCLUDE_BMP180           //  -  1 kb
+#define EXCLUDE_BMP280           //  -  2 kb
+#define EXCLUDE_BMP5XX           //  -    kb
+#define EXCLUDE_BME680           //  -    kb
+#define EXCLUDE_BME280AUX        //  -    kb
+#define EXCLUDE_MPL3115A2        //  -  1 kb
+#define EXCLUDE_SPA06            //  -    kb
+#define EXCLUDE_NRF905           //  -  2 kb
+#define EXCLUDE_UATM             //  -    kb
+//#define EXCLUDE_MAVLINK        //  -  2 kb
+#define EXCLUDE_EGM96            //  - 16 kb
+#define EXCLUDE_LED_RING         //  -    kb
+#define EXCLUDE_STATUS_LED
+#define EXCLUDE_SOUND
+#define EXCLUDE_LK8EX1
+#define EXCLUDE_IMU
+#define EXCLUDE_MAG
+//#define EXCLUDE_TRAFFIC_FILTER_EXTENSION
+//#define EXCLUDE_AIR7           //  -1.8 kb
+#define EXCLUDE_AIR6
+
+#define EXCLUDE_SX12XX
+#define EXCLUDE_SX1276
+#define USE_RADIOLIB
+#define EXCLUDE_LR11XX
+
+//#define EXCLUDE_LR20XX
+//#define EXCLUDE_OGNTP
+#define EXCLUDE_P3I
+//#define EXCLUDE_FANET
+//#define EXCLUDE_ES1090
+#define EXCLUDE_UAT978
+#define ENABLE_ADSL
+
+#define EXCLUDE_CC1101
+#define EXCLUDE_SI443X
+#define EXCLUDE_SI446X
+#define EXCLUDE_SX1231
+#define EXCLUDE_SX1280
+
+#define USE_TIME_SLOTS
+
+/* trade performance for flash memory usage (-4 Kb) */
+#define cosf(x)                 cos  ((double) (x))
+#define sinf(x)                 sin  ((double) (x))
+//#define sqrtf(x)              sqrt ((double) (x))
+//#define atan2f(y,x)           atan2((double) (y), (double) (x))
+
+#endif /* USBCON */
+
+#elif defined(ARDUINO_GENERIC_WLE5CCUX)
+
+#define Serial_GNSS_In        Serial2
+#define Serial_GNSS_Out       Serial_GNSS_In
+#define UATSerial             Serial
+#define SerialOutput          Serial
+
+#define SOC_ADC_VOLTAGE_DIV   1     /* TBD */
+#define VREFINT               1212  // mV, STM32WLE5 datasheet value
+
+#include "iomap/Olimex_STM32WL.h"
+
+#define EXCLUDE_WIFI
+#define EXCLUDE_ETHERNET
+#define EXCLUDE_CC13XX
+#define EXCLUDE_TEST_MODE
+#define EXCLUDE_WATCHOUT_MODE
+
+//#define EXCLUDE_GNSS_UBLOX
+#define EXCLUDE_GNSS_SONY
+#define EXCLUDE_GNSS_MTK
+#define EXCLUDE_GNSS_GOKE
+#define EXCLUDE_GNSS_AT65
+#define EXCLUDE_GNSS_UC65
+#define EXCLUDE_GNSS_AG33
+
+/* Component                         Cost */
+/* -------------------------------------- */
+#define USE_OLED                 //  +3.5 kb
+//#define EXCLUDE_OLED_BARO_PAGE
+#define EXCLUDE_OLED_049
+#define USE_NMEA_CFG             //  +2.5 kb
+#define EXCLUDE_BMP180           //  -  1 kb
+//#define EXCLUDE_BMP280         //  -  2 kb
+#define EXCLUDE_BMP5XX           //  -    kb
+#define EXCLUDE_BME680           //  -    kb
+#define EXCLUDE_BME280AUX        //  -    kb
+#define EXCLUDE_MPL3115A2        //  -  1 kb
+#define EXCLUDE_SPA06            //  -    kb
+#define EXCLUDE_NRF905           //  -  2 kb
+#define EXCLUDE_UATM             //  -    kb
+#define EXCLUDE_MAVLINK          //  -    kb
+#define EXCLUDE_EGM96            //  - 16 kb
+//#define EXCLUDE_LED_RING       //  -    kb
+//#define EXCLUDE_SOUND
+//#define EXCLUDE_LK8EX1
+#define EXCLUDE_IMU
+
+#define USE_BASICMAC             //  +  7 kb
+#define EXCLUDE_SX1276           //  -  3 kb
+//#define USE_RADIOLIB
+//#define EXCLUDE_LR11XX
+#define EXCLUDE_LR20XX
+#define EXCLUDE_CC1101
+#define EXCLUDE_SI443X
+#define EXCLUDE_SI446X
+#define EXCLUDE_SX1231
+#define EXCLUDE_SX1280
+
+#define USE_TIME_SLOTS
+#define USE_OGN_ENCRYPTION
+
+/* Experimental */
+#define ENABLE_ADSL
+#define ENABLE_PROL
+
+#elif defined(ARDUINO_GENERIC_WL55CCUX)
+
+#define Serial_GNSS_In        Serial2
+#define Serial_GNSS_Out       Serial_GNSS_In
+#define UATSerial             Serial
+#define SerialOutput          Serial
+
+#define SOC_ADC_VOLTAGE_DIV   2.0   // T3-STM32 has 100k/100k voltage divider
+#define VREFINT               1212  // mV, STM32WL55 datasheet value
+
+#include "iomap/LilyGO_T3_STM32.h"
+
+#define EXCLUDE_WIFI
+#define EXCLUDE_ETHERNET
+#define EXCLUDE_CC13XX
+#define EXCLUDE_TEST_MODE
+#define EXCLUDE_WATCHOUT_MODE
+
+//#define EXCLUDE_GNSS_UBLOX
+#define EXCLUDE_GNSS_SONY
+//#define EXCLUDE_GNSS_MTK
+#define EXCLUDE_GNSS_GOKE
+#define EXCLUDE_GNSS_AT65
+#define EXCLUDE_GNSS_UC65
+#define EXCLUDE_GNSS_AG33
+
+/* Component                         Cost */
+/* -------------------------------------- */
+#define USE_OLED                 //  +3.5 kb
+//#define EXCLUDE_OLED_BARO_PAGE
+#define EXCLUDE_OLED_049
+#define USE_NMEA_CFG             //  +2.5 kb
+#define EXCLUDE_BMP180           //  -  1 kb
+//#define EXCLUDE_BMP280         //  -  2 kb
+#define EXCLUDE_BMP5XX           //  -    kb
+#define EXCLUDE_BME680           //  -    kb
+#define EXCLUDE_BME280AUX        //  -    kb
+#define EXCLUDE_MPL3115A2        //  -  1 kb
+#define EXCLUDE_SPA06            //  -    kb
+#define EXCLUDE_NRF905           //  -  2 kb
+#define EXCLUDE_UATM             //  -    kb
+#define EXCLUDE_MAVLINK          //  -    kb
+#define EXCLUDE_EGM96            //  - 16 kb
+//#define EXCLUDE_LED_RING       //  -    kb
+//#define EXCLUDE_SOUND
+//#define EXCLUDE_LK8EX1
+#define EXCLUDE_IMU
+
+#define USE_BASICMAC             //  +  7 kb
+#define EXCLUDE_SX1276           //  -  3 kb
+//#define USE_RADIOLIB
+//#define EXCLUDE_LR11XX
+#define EXCLUDE_LR20XX
+#define EXCLUDE_CC1101
+#define EXCLUDE_SI443X
+#define EXCLUDE_SI446X
+#define EXCLUDE_SX1231
+#define EXCLUDE_SX1280
+
+#define USE_TIME_SLOTS
+#define USE_OGN_ENCRYPTION
+
+//#define ENABLE_RECORDER
+
+/* Experimental */
+#define ENABLE_ADSL
+#define ENABLE_PROL
+
+#elif defined(ARDUINO_WisDuo_RAK3172_Evaluation_Board)
+
+#define Serial_GNSS_In        Serial1
+#define Serial_GNSS_Out       Serial_GNSS_In
+#define UATSerial             Serial
+#define SerialOutput          Serial
+
+#define SOC_ADC_VOLTAGE_DIV   1    /* TBD */
+#define VREFINT               1200 /* TBD */
+
+#include "iomap/RAK_3172.h"
+
+#define EXCLUDE_EEPROM
+#define EXCLUDE_WIFI
+#define EXCLUDE_ETHERNET
+#define EXCLUDE_CC13XX
+#define EXCLUDE_TEST_MODE
+#define EXCLUDE_WATCHOUT_MODE
+
+//#define EXCLUDE_GNSS_UBLOX
+#define EXCLUDE_GNSS_SONY
+#define EXCLUDE_GNSS_MTK
+#define EXCLUDE_GNSS_GOKE
+#define EXCLUDE_GNSS_AT65
+#define EXCLUDE_GNSS_UC65
+#define EXCLUDE_GNSS_AG33
+
+/* Component                         Cost */
+/* -------------------------------------- */
+#define USE_OLED                 //  +3.5 kb
+//#define EXCLUDE_OLED_BARO_PAGE
+#define EXCLUDE_OLED_049
+#define USE_NMEA_CFG             //  +2.5 kb
+#define EXCLUDE_BMP180           //  -  1 kb
+//#define EXCLUDE_BMP280         //  -  2 kb
+#define EXCLUDE_BMP5XX           //  -    kb
+#define EXCLUDE_BME680           //  -    kb
+#define EXCLUDE_BME280AUX        //  -    kb
+#define EXCLUDE_MPL3115A2        //  -  1 kb
+#define EXCLUDE_SPA06            //  -    kb
+#define EXCLUDE_NRF905           //  -  2 kb
+#define EXCLUDE_UATM             //  -    kb
+#define EXCLUDE_MAVLINK          //  -    kb
+#define EXCLUDE_EGM96            //  - 16 kb
+#define EXCLUDE_LED_RING         //  -    kb
+#define EXCLUDE_SOUND
+#define EXCLUDE_LK8EX1
+#define EXCLUDE_IMU
+
+#define USE_BASICMAC             //  +  7 kb
+#define EXCLUDE_SX1276           //  -  3 kb
+//#define USE_RADIOLIB
+//#define EXCLUDE_LR11XX
+#define EXCLUDE_LR20XX
+#define EXCLUDE_CC1101
+#define EXCLUDE_SI443X
+#define EXCLUDE_SI446X
+#define EXCLUDE_SX1231
+#define EXCLUDE_SX1280
+
+#define USE_TIME_SLOTS
 
 #else
 #error "This hardware platform is not supported!"

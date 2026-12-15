@@ -1,6 +1,6 @@
 /*
  * JSONHelper.h
- * Copyright (C) 2018-2021 Linar Yusupov
+ * Copyright (C) 2018-2026 Linar Yusupov
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -75,16 +75,16 @@ struct ping_aircraft_struct {
 typedef  struct dump1090_aircraft_struct dump1090_aircraft_t;
 typedef  struct ping_aircraft_struct ping_aircraft_t;
 
-extern StaticJsonDocument<JSON_BUFFER_SIZE> jsonDoc;
+extern StaticJsonBuffer<JSON_BUFFER_SIZE> jsonBuffer;
 extern bool hasValidGPSDFix;
 
 extern void JSON_Export();
-extern void parseTPV(JsonObject);
-extern void parseSettings(JsonObject);
-extern void parseUISettings(JsonObject);
-extern void parseD1090(JsonObject);
-extern void parsePING(JsonObject);
-extern void parseRAW(JsonObject);
+extern void parseTPV(JsonObject&);
+extern void parseSettings(JsonObject&);
+extern void parseUISettings(JsonObject&);
+extern void parseD1090(JsonObject&);
+extern void parsePING(JsonObject&);
+extern void parseRAW(JsonObject&);
 extern byte getVal(char);
 
 #endif /* JSONHELPER_H */

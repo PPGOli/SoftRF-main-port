@@ -1,6 +1,6 @@
 /*
  * Platform_ESP8266.cpp
- * Copyright (C) 2020-2021 Linar Yusupov
+ * Copyright (C) 2020-2026 Linar Yusupov
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -25,8 +25,15 @@ ESP8266WebServer server ( 80 );
 
 static void ESP8266_setup()
 {
-  hw_info.model = SOFTRF_MODEL_WEBTOP;
+  hw_info.model = SOFTRF_MODEL_WEBTOP_SERIAL;
   hw_info.revision = HW_REV_DEVKIT;
+
+  Serial.begin(SERIAL_OUT_BR, SERIAL_OUT_BITS);
+}
+
+static void ESP8266_post_init()
+{
+
 }
 
 static void ESP8266_loop()
@@ -52,6 +59,11 @@ static void ESP8266_sleep_ms(int ms)
 static uint32_t ESP8266_getChipId()
 {
   return ESP.getChipId();
+}
+
+static uint32_t ESP8266_getFreeHeap()
+{
+  return ESP.getFreeHeap();
 }
 
 static bool ESP8266_EEPROM_begin(size_t size)
@@ -264,11 +276,13 @@ const SoC_ops_t ESP8266_ops = {
   SOC_ESP8266,
   "ESP8266",
   ESP8266_setup,
+  ESP8266_post_init,
   ESP8266_loop,
   ESP8266_fini,
   ESP8266_reset,
   ESP8266_sleep_ms,
   ESP8266_getChipId,
+  ESP8266_getFreeHeap,
   ESP8266_EEPROM_begin,
   ESP8266_WiFi_set_param,
   ESP8266_WiFi_hostname,
@@ -292,6 +306,7 @@ const SoC_ops_t ESP8266_ops = {
   ESP8266_WDT_setup,
   ESP8266_WDT_fini,
   ESP8266_Service_Mode,
+  NULL,
   NULL
 };
 

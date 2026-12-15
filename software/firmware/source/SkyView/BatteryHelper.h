@@ -1,6 +1,6 @@
 /*
  * BatteryHelper.h
- * Copyright (C) 2019-2021 Linar Yusupov
+ * Copyright (C) 2019-2026 Linar Yusupov
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -21,6 +21,8 @@
 
 #define isTimeToBattery()         (millis() - Battery_TimeMarker > 5000)
 
+#define BATTERY_THRESHOLD_INVALID 1.8
+
 #define BATTERY_THRESHOLD_NIMHX2  2.3
 #define BATTERY_THRESHOLD_LIPO    3.5
 #define BATTERY_THRESHOLD_LIFE    3.0
@@ -29,6 +31,16 @@
 #define BATTERY_CUTOFF_NIMHX2     2.1
 #define BATTERY_CUTOFF_LIPO       3.2
 #define BATTERY_CUTOFF_NIZNX2     2.9
+
+enum
+{
+	PMU_NONE,
+	PMU_AXP192,
+	PMU_AXP202,
+	PMU_AXP2101,
+	PMU_SY6970,
+	BMU_BQ27220,
+};
 
 void  Battery_setup(void);
 void  Battery_loop(void);

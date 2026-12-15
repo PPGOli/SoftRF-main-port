@@ -35,7 +35,7 @@ static struct {
 
 void os_init (void* bootarg) {
     memset(&OS, 0x00, sizeof(OS));
-    hal_init_softrf(bootarg);
+    lmic_hal_init(bootarg);
     radio_init();
     LMIC_init();
 }
@@ -117,7 +117,7 @@ void os_runstep() {
         j = OS.scheduledjobs;
         OS.scheduledjobs = j->next;
     } else { // nothing pending
-        hal_sleep(); // wake by irq (timer already restarted)
+        lmic_hal_sleep(); // wake by irq (timer already restarted)
     }
     hal_enableIRQs();
     if(j) { // run job callback

@@ -18,7 +18,7 @@ extern "C"{
 /*
  * initialize hardware (IO, SPI, TIMER, IRQ).
  */
-void hal_init_softrf (void* bootarg);
+void lmic_hal_init (void* bootarg);
 
 /*
  * set watchdog counter (in 2s units)
@@ -39,6 +39,12 @@ bool hal_pin_tcxo (u1_t val);
 #if defined(ARDUINO_NUCLEO_L073RZ)
 void hal_pin_tcxo_init (void);
 #endif /* ARDUINO_NUCLEO_L073RZ */
+
+#if defined(ARDUINO_GENERIC_WLE5CCUX) || defined(ARDUINO_GENERIC_WL55CCUX)
+extern u1_t lmic_wle_rf_output;
+
+void hal_set_rf_output (u1_t);
+#endif /* ARDUINO_GENERIC_WLE5CCUX */
 
 /*
  * control radio RST pin (0=low, 1=high, 2=floating)
@@ -90,7 +96,7 @@ void hal_enableIRQs (void);
 #define HAL_SLEEP_EXACT		0
 #define HAL_SLEEP_APPROX	1
 #define HAL_SLEEP_FOREVER	2
-u1_t hal_sleep (u1_t type, u4_t targettime);
+u1_t lmic_hal_sleep (u1_t type, u4_t targettime);
 
 /*
  * return 32-bit system time in ticks.

@@ -1,7 +1,7 @@
 // Display Library for SPI e-paper panels from Dalian Good Display and boards from Waveshare.
-// Requires HW SPI and Adafruit_GFX. Caution: the e-paper panels require 3.3V supply AND data lines!
+// Requires HW SPI and Adafruit_GFX. Caution: these e-papers require 3.3V supply AND data lines!
 //
-// Display Library based on Demo Example from Good Display: https://www.good-display.com/companyfile/32/
+// based on Demo Example from Good Display: http://www.e-paper-display.com/download_list/downloadcategoryid=34&isMode=false.html
 //
 // Author: Jean-Marc Zingg
 //
@@ -13,36 +13,38 @@
 
 #if defined(ESP8266) || defined(ESP32)
 #include <pgmspace.h>
-#else
+#elif !defined(RASPBERRY_PI) && !defined(LUCKFOX_LYRA)
 #include <avr/pgmspace.h>
 #endif
 
-GxEPD2_EPD::GxEPD2_EPD(int16_t cs, int16_t dc, int16_t rst, int16_t busy, int16_t busy_level, uint32_t busy_timeout,
+GxEPD2_EPD::GxEPD2_EPD(int8_t cs, int8_t dc, int8_t rst, int8_t busy, int8_t busy_level, uint32_t busy_timeout,
                        uint16_t w, uint16_t h, GxEPD2::Panel p, bool c, bool pu, bool fpu) :
   WIDTH(w), HEIGHT(h), panel(p), hasColor(c), hasPartialUpdate(pu), hasFastPartialUpdate(fpu),
   _cs(cs), _dc(dc), _rst(rst), _busy(busy), _busy_level(busy_level), _busy_timeout(busy_timeout), _diag_enabled(false),
-  _pSPIx(&SPI), _spi_settings(4000000, MSBFIRST, SPI_MODE0)
+  _pSPIx(&SPI),
+#if (defined(RASPBERRY_PI) || defined(LUCKFOX_LYRA)) && defined(USE_BCMLIB)
+  _spi_settings(BCM2835_SPI_CLOCK_DIVIDER_64, BCM2835_SPI_BIT_ORDER_MSBFIRST, BCM2835_SPI_MODE0)
+#else
+  _spi_settings(4000000, MSBFIRST, SPI_MODE0)
+#endif
 {
   _initial_write = true;
   _initial_refresh = true;
   _power_is_on = false;
   _using_partial_mode = false;
   _hibernating = false;
-  _timeout_expired = false;            // added by Linar?
   _init_display_done = false;
-  _reset_duration = 10;
+  _timeout_expired = false;
   _busy_callback = 0;
   _busy_callback_parameter = 0;
-  _sck = -1;
-  _mosi = -1;
 }
 
 void GxEPD2_EPD::init(uint32_t serial_diag_bitrate)
 {
-  init(serial_diag_bitrate, true, 10, false);
+  init(serial_diag_bitrate, true, false);
 }
 
-void GxEPD2_EPD::init(uint32_t serial_diag_bitrate, bool initial, uint16_t reset_duration, bool pulldown_rst_mode)
+void GxEPD2_EPD::init(uint32_t serial_diag_bitrate, bool initial, bool pulldown_rst_mode)
 {
   _initial_write = initial;
   _initial_refresh = initial;
@@ -50,9 +52,8 @@ void GxEPD2_EPD::init(uint32_t serial_diag_bitrate, bool initial, uint16_t reset
   _power_is_on = false;
   _using_partial_mode = false;
   _hibernating = false;
-  _timeout_expired = false;            // added by Linar?
   _init_display_done = false;
-  _reset_duration = reset_duration;
+  _timeout_expired = false;
   if (serial_diag_bitrate > 0)
   {
     Serial.begin(serial_diag_bitrate);
@@ -60,34 +61,20 @@ void GxEPD2_EPD::init(uint32_t serial_diag_bitrate, bool initial, uint16_t reset
   }
   if (_cs >= 0)
   {
-    digitalWrite(_cs, HIGH); // preset (less glitch for any analyzer)
+    digitalWrite(_cs, HIGH);
     pinMode(_cs, OUTPUT);
-    digitalWrite(_cs, HIGH); // set (needed e.g. for RP2040)
-  }
-  _reset();
-  _pSPIx->begin(); // may steal _rst pin (Waveshare Pico-ePaper-2.9)
-  if (_rst >= 0)
-  {
-    digitalWrite(_rst, HIGH); // preset (less glitch for any analyzer)
-    pinMode(_rst, OUTPUT);
-    digitalWrite(_rst, HIGH); // set (needed e.g. for RP2040)
-  }
-  if (_cs >= 0)
-  {
-    digitalWrite(_cs, HIGH); // preset (less glitch for any analyzer)
-    pinMode(_cs, OUTPUT);
-    digitalWrite(_cs, HIGH); // set (needed e.g. for RP2040)
   }
   if (_dc >= 0)
   {
-    digitalWrite(_dc, HIGH); // preset (less glitch for any analyzer)
+    digitalWrite(_dc, HIGH);
     pinMode(_dc, OUTPUT);
-    digitalWrite(_dc, HIGH); // set (needed e.g. for RP2040)
   }
+  _reset();
   if (_busy >= 0)
   {
     pinMode(_busy, INPUT);
   }
+  _pSPIx->begin();
 }
 
 void GxEPD2_EPD::end()
@@ -118,21 +105,25 @@ void GxEPD2_EPD::_reset()
     {
       digitalWrite(_rst, LOW);
       pinMode(_rst, OUTPUT);
-      digitalWrite(_rst, LOW);
-      delay(_reset_duration);
+      delay(20);
+#if (defined(RASPBERRY_PI) || defined(LUCKFOX_LYRA)) && defined(USE_BCMLIB)
+      pinMode(_rst, INPUT);
+      //  with a pullup
+      bcm2835_gpio_set_pud(_rst, BCM2835_GPIO_PUD_UP);
+#elif !defined(USE_LGPIO)
       pinMode(_rst, INPUT_PULLUP);
-      delay(_reset_duration > 10 ? _reset_duration : 10);
+#endif
+      delay(200);
     }
     else
     {
-      digitalWrite(_rst, HIGH); // NEEDED for Waveshare "clever" reset circuit, power controller before reset pulse, preset (less glitch for any analyzer)
-      pinMode(_rst, OUTPUT);
-      digitalWrite(_rst, HIGH); // NEEDED for Waveshare "clever" reset circuit, power controller before reset pulse, set (needed e.g. for RP2040)
-      delay(10); // NEEDED for Waveshare "clever" reset circuit, at least delay(2);
-      digitalWrite(_rst, LOW);
-      delay(_reset_duration);
       digitalWrite(_rst, HIGH);
-      delay(_reset_duration > 10 ? _reset_duration : 10);
+      pinMode(_rst, OUTPUT);
+      delay(20);
+      digitalWrite(_rst, LOW);
+      delay(20);
+      digitalWrite(_rst, HIGH);
+      delay(200);
     }
     _hibernating = false;
   }
@@ -152,17 +143,12 @@ void GxEPD2_EPD::_waitWhileBusy(const char* comment, uint16_t busy_time)
       if (digitalRead(_busy) != _busy_level) break;
       if (micros() - start > _busy_timeout)
       {
-        //Serial.println("Busy Timeout!");
-        _timeout_expired = true;            // added by Linar?
+        _timeout_expired = true;
+//        Serial.println("Busy Timeout!");
         break;
       }
-#if defined(ESP8266) || defined(ESP32)
-      yield(); // avoid wdt
-#endif
     }
-
-#if 0  // this was in Linar's code, why?
-#if defined(ESP8266) || defined(ARDUINO_ARCH_NRF52)
+#if defined(ESP8266) || defined(ARDUINO_ARCH_NRF52) || defined(ARDUINO_ARCH_RP2040)
     if (micros() - start < 20) {
       _timeout_expired = true;
     }
@@ -171,8 +157,6 @@ void GxEPD2_EPD::_waitWhileBusy(const char* comment, uint16_t busy_time)
       _timeout_expired = true;
     }
 #endif /* ESP8266 or ESP32 */
-#endif
-
     if (comment)
     {
 #if !defined(DISABLE_DIAGNOSTIC_OUTPUT)
@@ -304,72 +288,3 @@ void GxEPD2_EPD::_endTransfer()
   if (_cs >= 0) digitalWrite(_cs, HIGH);
   _pSPIx->endTransaction();
 }
-
-void GxEPD2_EPD::init(int16_t sck, int16_t mosi, uint32_t serial_diag_bitrate, bool initial, uint16_t reset_duration, bool pulldown_rst_mode)
-{
-  _sck = sck;
-  _mosi = mosi;
-  init(serial_diag_bitrate, initial, reset_duration, pulldown_rst_mode);
-}
-
-uint8_t GxEPD2_EPD::_readData()
-{
-  uint8_t data = 0;
-  if ((_sck >= 0) && (_mosi >= 0))
-  {
-    _pSPIx->end();
-    digitalWrite(_sck, LOW);
-    pinMode(_sck, OUTPUT);
-    digitalWrite(_sck, LOW);
-    pinMode(_mosi, INPUT);
-    if (_cs >= 0) digitalWrite(_cs, LOW);
-    for (int i = 0; i < 8; i++)
-    {
-      data <<= 1;
-      digitalWrite(_sck, HIGH);
-      data |= digitalRead(_mosi);
-      digitalWrite(_sck, LOW);
-    }
-    if (_cs >= 0) digitalWrite(_cs, HIGH);
-    _pSPIx->begin();
-  }
-  return data;
-}
-
-void GxEPD2_EPD::_readData(uint8_t* data, uint16_t n)
-{
-  if ((_sck >= 0) && (_mosi >= 0))
-  {
-    _pSPIx->end();
-    digitalWrite(_sck, LOW);
-    pinMode(_sck, OUTPUT);
-    digitalWrite(_sck, LOW);
-    pinMode(_mosi, INPUT);
-    if (_cs >= 0) digitalWrite(_cs, LOW);
-    for (uint8_t i = 0; i < n; i++)
-    {
-      *data = 0;
-      for (int i = 0; i < 8; i++)
-      {
-        *data <<= 1;
-        digitalWrite(_sck, HIGH);
-        *data |= digitalRead(_mosi);
-        digitalWrite(_sck, LOW);
-      }
-      data++;
-    }
-    if (_cs >= 0) digitalWrite(_cs, HIGH);
-    _pSPIx->begin();
-  }
-}
-
-// added by Linar (?) for each module - moved here
-bool GxEPD2_EPD::probe()
-{
-  if (_timeout_expired) {
-    return false;
-  } else {
-    return true;
-  }
-}
-

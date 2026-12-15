@@ -1,6 +1,8 @@
 /*
- * ES1090.h
- * Includes GNS5892 interface
+ * Protocol_ES1090.h
+ *
+ * Decoder for Extended Squitter 1090 MHz ADS-B radio protocol
+ * Copyright (C) 2021-2026 Linar Yusupov
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -19,6 +21,7 @@
 #ifndef PROTOCOL_ES1090_H
 #define PROTOCOL_ES1090_H
 
+#include <mode-s.h>
 #include <protocol.h>
 
 #define ES1090_PREAMBLE_TYPE   RF_PREAMBLE_TYPE_AA
@@ -26,31 +29,24 @@
 
 #define ES1090_SYNCWORD        { 0x00 } /* 0x0285 , LSB first */
 #define ES1090_SYNCWORD_SIZE   0
+#define ES1090_PAYLOAD_SIZE    (MODE_S_LONG_MSG_BYTES - ES1090_CRC_SIZE)
 #define ES1090_CRC_TYPE        RF_CHECKSUM_TYPE_CRC_MODES
 #define ES1090_CRC_SIZE        3
-#define MODE_S_LONG_MSG_BYTES  (112/8)
-#define ES1090_PAYLOAD_SIZE    (MODE_S_LONG_MSG_BYTES - ES1090_CRC_SIZE)
 
 #define ES1090_AIR_TIME        1 /* 0.5 ms */
 
 #define ES1090_TX_INTERVAL_MIN 900 /* in ms */ /* TBD */
 #define ES1090_TX_INTERVAL_MAX 1000            /* TBD */
 
+typedef struct {
+
+  /* Dummy type definition. Actual Rx packet format is defined in mode-s.h */
+
+} es1090_packet_t;
+
 extern const rf_proto_desc_t es1090_proto_desc;
 
-bool   es1090_decode(void *, container_t *, ufo_t *);
-size_t es1090_encode(void *, container_t *);
-
-// GNS5892 interface
-
-void play5892(void);
-void gns5892_setup(void);
-void gns5892_loop(void);
-void save_zone_stats(void);
-void show_zone_stats(void);
-
-void gns5892_test_mode(void);
-
-extern bool gns5892_found;
+bool   es1090_decode(void *, ufo_t *, ufo_t *);
+size_t es1090_encode(void *, ufo_t *);
 
 #endif /* PROTOCOL_ES1090_H */

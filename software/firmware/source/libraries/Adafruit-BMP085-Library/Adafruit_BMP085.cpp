@@ -20,26 +20,27 @@
 Adafruit_BMP085::Adafruit_BMP085() {
 }
 
-boolean Adafruit_BMP085::setWire(TwoWire *twoWire) {
-  _i2c = twoWire;
-  return true;
-}
 
 boolean Adafruit_BMP085::begin(uint8_t mode) {
   if (mode > BMP085_ULTRAHIGHRES) 
     mode = BMP085_ULTRAHIGHRES;
   oversampling = mode;
 
-  _i2c->begin();
+  Wire.begin();
 
-// lyusupov added into the Adafruit libraries on May 11, 2023:
 #if defined(ESP32) && defined(ESP_IDF_VERSION_MAJOR) && ESP_IDF_VERSION_MAJOR>=4
-  _i2c->beginTransmission(BMP085_I2CADDR);
-  if (_i2c->endTransmission() != 0) return false;
+  Wire.beginTransmission(BMP085_I2CADDR);
+  bool probe = Wire.endTransmission();
+  if (probe) {
+    Wire.beginTransmission(BMP085_I2CADDR);
+    probe = Wire.endTransmission();
+    if (probe) {
+      return false;
+    }
+  }
 #endif /* ESP32 && ESP_IDF_VERSION_MAJOR>=4 */
 
   if (read8(0xD0) != 0x55) return false;
-  Serial.println("BMP180 chip ID OK");
 
   /* read calibration data */
   ac1 = read16(BMP085_CAL_AC1);
@@ -69,8 +70,6 @@ boolean Adafruit_BMP085::begin(uint8_t mode) {
   Serial.print("mb = "); Serial.println(mb, DEC);
   Serial.print("mc = "); Serial.println(mc, DEC);
   Serial.print("md = "); Serial.println(md, DEC);
-#else
-  Serial.println("BMP180.begin() done");
 #endif
 
   return true;
@@ -230,7 +229,7 @@ float Adafruit_BMP085::readTemperature(void) {
   B5 = computeB5(UT);
   temp = (B5+8) >> 4;
   temp /= 10;
-  
+
   return temp;
 }
 
@@ -250,24 +249,20 @@ float Adafruit_BMP085::readAltitude(float sealevelPressure) {
 uint8_t Adafruit_BMP085::read8(uint8_t a) {
   uint8_t ret;
 
-  _i2c->beginTransmission(BMP085_I2CADDR); // start transmission to device 
+  Wire.beginTransmission(BMP085_I2CADDR); // start transmission to device 
 #if (ARDUINO >= 100)
-  _i2c->write(a); // sends register address to read from
+  Wire.write(a); // sends register address to read from
 #else
-  _i2c->send(a); // sends register address to read from
+  Wire.send(a); // sends register address to read from
 #endif
-  //_i2c->endTransmission(); // end transmission
-  if (_i2c->endTransmission() != 0) return 0;
+  Wire.endTransmission(); // end transmission
 
-
-  //_i2c->beginTransmission(BMP085_I2CADDR); // start transmission to device 
-  _i2c->requestFrom(BMP085_I2CADDR, 1);// send data n-bytes read
+  Wire.requestFrom(BMP085_I2CADDR, 1);// send data n-bytes read
 #if (ARDUINO >= 100)
-  ret = _i2c->read(); // receive DATA
+  ret = Wire.read(); // receive DATA
 #else
-  ret = _i2c->receive(); // receive DATA
+  ret = Wire.receive(); // receive DATA
 #endif
-  //_i2c->endTransmission(); // end transmission
 
   return ret;
 }
@@ -275,39 +270,36 @@ uint8_t Adafruit_BMP085::read8(uint8_t a) {
 uint16_t Adafruit_BMP085::read16(uint8_t a) {
   uint16_t ret;
 
-  _i2c->beginTransmission(BMP085_I2CADDR); // start transmission to device 
+  Wire.beginTransmission(BMP085_I2CADDR); // start transmission to device 
 #if (ARDUINO >= 100)
-  _i2c->write(a); // sends register address to read from
+  Wire.write(a); // sends register address to read from
 #else
-  _i2c->send(a); // sends register address to read from
+  Wire.send(a); // sends register address to read from
 #endif
-  //_i2c->endTransmission(); // end transmission
-  if (_i2c->endTransmission() != 0) return 0;
-  
-  //_i2c->beginTransmission(BMP085_I2CADDR); // start transmission to device 
-  _i2c->requestFrom(BMP085_I2CADDR, 2);// send data n-bytes read
+  Wire.endTransmission(); // end transmission
+
+  Wire.requestFrom(BMP085_I2CADDR, 2);// send data n-bytes read
 #if (ARDUINO >= 100)
-  ret = _i2c->read(); // receive DATA
+  ret = Wire.read(); // receive DATA
   ret <<= 8;
-  ret |= _i2c->read(); // receive DATA
+  ret |= Wire.read(); // receive DATA
 #else
-  ret = _i2c->receive(); // receive DATA
+  ret = Wire.receive(); // receive DATA
   ret <<= 8;
-  ret |= _i2c->receive(); // receive DATA
+  ret |= Wire.receive(); // receive DATA
 #endif
-  //_i2c->endTransmission(); // end transmission
 
   return ret;
 }
 
 void Adafruit_BMP085::write8(uint8_t a, uint8_t d) {
-  _i2c->beginTransmission(BMP085_I2CADDR); // start transmission to device 
+  Wire.beginTransmission(BMP085_I2CADDR); // start transmission to device 
 #if (ARDUINO >= 100)
-  _i2c->write(a); // sends register address to read from
-  _i2c->write(d);  // write data
+  Wire.write(a); // sends register address to read from
+  Wire.write(d);  // write data
 #else
-  _i2c->send(a); // sends register address to read from
-  _i2c->send(d);  // write data
+  Wire.send(a); // sends register address to read from
+  Wire.send(d);  // write data
 #endif
-  _i2c->endTransmission(); // end transmission
+  Wire.endTransmission(); // end transmission
 }

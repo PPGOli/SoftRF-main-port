@@ -78,8 +78,10 @@ public:
 
   virtual bool readSector(uint32_t block, uint8_t *dst);
   virtual bool readSectors(uint32_t block, uint8_t *dst, size_t ns);
+  virtual bool readSectors(uint32_t block, uint32_t off, uint8_t *dst, size_t ns);
   virtual bool writeSector(uint32_t block, const uint8_t *src);
   virtual bool writeSectors(uint32_t block, const uint8_t *src, size_t ns);
+  virtual bool writeSectors(uint32_t block, uint32_t off, const uint8_t *src, size_t ns);
 
   // SdFat v1 BaseBlockDRiver API for backward-compatible
   virtual bool syncBlocks() { return syncDevice(); }
@@ -92,6 +94,11 @@ public:
     return readSectors(block, dst, nb);
   }
 
+  virtual bool readBlocks(uint32_t block, uint32_t off, uint8_t *dst, size_t nb) {
+    return readSectors(block, off, dst, nb);
+  }
+
+
   virtual bool writeBlock(uint32_t block, const uint8_t *src) {
     return writeSector(block, src);
   }
@@ -100,7 +107,11 @@ public:
     return writeSectors(block, src, nb);
   }
 
-protected:
+  virtual bool writeBlocks(uint32_t block, uint32_t off, const uint8_t *src, size_t nb) {
+    return writeSectors(block, off, src, nb);
+  }
+
+private:
   bool _cache_en;
   Adafruit_FlashCache *_cache;
 };

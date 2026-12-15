@@ -35,7 +35,7 @@ extern "C"{
 /*
  * initialize hardware (IO, SPI, TIMER, IRQ).
  */
-void hal_init_softrf (void *);
+void lmic_hal_init (void *);
 
 /*
  * drive radio NSS pin (0=low, 1=high).
@@ -104,7 +104,7 @@ void hal_enableIRQs (void);
 /*
  * put system and CPU in low-power mode, sleep until interrupt.
  */
-void hal_sleep (void);
+void lmic_hal_sleep (void);
 
 /*
  * return 32-bit system time in ticks.

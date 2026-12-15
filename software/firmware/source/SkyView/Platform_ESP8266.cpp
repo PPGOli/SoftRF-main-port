@@ -1,6 +1,6 @@
 /*
  * Platform_ESP8266.cpp
- * Copyright (C) 2019-2021 Linar Yusupov
+ * Copyright (C) 2019-2026 Linar Yusupov
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -29,12 +29,25 @@ Exp_SoftwareSerial SerialInput(SOC_GPIO_PIN_SWSER_RX, SOC_GPIO_PIN_SWSER_TX , fa
 ESP8266WebServer server ( 80 );
 
 /* Waveshare E-Paper ESP8266 Driver Board */
-GxEPD2_BW<GxEPD2_270, GxEPD2_270::HEIGHT> epd_waveshare(GxEPD2_270(/*CS=D8*/ SS, /*DC=D2*/ 4, /*RST=D1*/ 5, /*BUSY=D0*/ 16));
+GxEPD2_BW<GxEPD2_270, GxEPD2_270::HEIGHT> epd_waveshare_W3(GxEPD2_270(/*CS=D8*/ SS, /*DC=D2*/ 4, /*RST=D1*/ 5, /*BUSY=D0*/ 16));
+GxEPD2_BW<GxEPD2_270_T91, GxEPD2_270_T91::HEIGHT> epd_waveshare_T91(GxEPD2_270_T91(/*CS=D8*/ SS, /*DC=D2*/ 4, /*RST=D1*/ 5, /*BUSY=D0*/ 16));
 
 /* NodeMCU, D8 does not work for me as CS pin for 2.7" e-Paper Pi HAT  */
-GxEPD2_BW<GxEPD2_270, GxEPD2_270::HEIGHT> epd_nodemcu(GxEPD2_270(/*CS=D4*/ D4, /*DC=D2*/ 4, /*RST=D1*/ 5, /*BUSY=D0*/ 16));
+GxEPD2_BW<GxEPD2_270, GxEPD2_270::HEIGHT> epd_nodemcu_W3(GxEPD2_270(/*CS=D4*/ D4, /*DC=D2*/ 4, /*RST=D1*/ 5, /*BUSY=D0*/ 16));
+GxEPD2_BW<GxEPD2_270_T91, GxEPD2_270_T91::HEIGHT> epd_nodemcu_T91(GxEPD2_270_T91(/*CS=D4*/ D4, /*DC=D2*/ 4, /*RST=D1*/ 5, /*BUSY=D0*/ 16));
 
 static void ESP8266_setup()
+{
+  Serial.begin(SERIAL_OUT_BR);
+  Serial.println();
+}
+
+static void ESP8266_post_init()
+{
+
+}
+
+static void ESP8266_loop()
 {
 
 }
@@ -44,15 +57,30 @@ static void ESP8266_fini()
 
 }
 
+static void ESP8266_reset()
+{
+  ESP.restart();
+}
+
 static uint32_t ESP8266_getChipId()
 {
   return ESP.getChipId();
+}
+
+static uint32_t ESP8266_getFreeHeap()
+{
+  return ESP.getFreeHeap();
 }
 
 static bool ESP8266_EEPROM_begin(size_t size)
 {
   EEPROM.begin(size);
   return true;
+}
+
+static void ESP8266_EEPROM_extension(int cmd)
+{
+  /* TBD */
 }
 
 static void ESP8266_WiFi_setOutputPower(int dB)
@@ -95,31 +123,66 @@ static float ESP8266_Battery_voltage()
   return analogRead (SOC_GPIO_PIN_BATTERY) / SOC_A0_VOLTAGE_DIVIDER ;
 }
 
-static void ESP8266_EPD_setup()
+static byte ESP8266_Display_setup(bool splash_screen)
 {
   switch(settings->adapter)
   {
   case ADAPTER_WAVESHARE_ESP8266:
-    display = &epd_waveshare;
+    display = &epd_waveshare_W3;
+//    display = &epd_waveshare_T91;
     break;
   case ADAPTER_NODEMCU:
   default:
-    display = &epd_nodemcu;
+    display = &epd_nodemcu_W3;
+//    display = &epd_nodemcu_T91;
+    break;
+  }
+
+  return EPD_setup(splash_screen);
+}
+
+static void ESP8266_Display_loop()
+{
+  switch (hw_info.display)
+  {
+#if defined(USE_TFT)
+  case DISPLAY_TFT_7_0:
+    TFT_loop();
+    break;
+#endif /* USE_TFT */
+  case DISPLAY_EPD_2_7:
+    EPD_loop();
+    break;
+  case DISPLAY_NONE:
+  default:
     break;
   }
 }
 
-static void ESP8266_EPD_fini()
+static void ESP8266_Display_fini(const char *msg, bool screen_saver)
 {
-
+  switch (hw_info.display)
+  {
+#if defined(USE_TFT)
+  case DISPLAY_TFT_7_0:
+    TFT_fini();
+    break;
+#endif /* USE_TFT */
+  case DISPLAY_EPD_2_7:
+    EPD_fini(msg, screen_saver);
+    break;
+  case DISPLAY_NONE:
+  default:
+    break;
+  }
 }
 
-static bool ESP8266_EPD_is_ready()
+static bool ESP8266_Display_is_ready()
 {
   return true;
 }
 
-static void ESP8266_EPD_update(int val)
+static void ESP8266_Display_update(int val)
 {
   EPD_Update_Sync(val);
 }
@@ -159,10 +222,9 @@ static bool ESP8266_DB_init()
   return false;
 }
 
-static int ESP8266_DB_query(uint8_t type, uint32_t id, char *buf, size_t size,
-                              char *buf2=NULL, size_t size2=0)
+static bool ESP8266_DB_query(uint8_t type, uint32_t id, char *buf, size_t size)
 {
-  return -1;
+  return false;
 }
 
 static void ESP8266_DB_fini()
@@ -209,9 +271,14 @@ const SoC_ops_t ESP8266_ops = {
   SOC_ESP8266,
   "ESP8266",
   ESP8266_setup,
+  ESP8266_post_init,
+  ESP8266_loop,
   ESP8266_fini,
+  ESP8266_reset,
   ESP8266_getChipId,
+  ESP8266_getFreeHeap,
   ESP8266_EEPROM_begin,
+  ESP8266_EEPROM_extension,
   ESP8266_WiFi_setOutputPower,
   ESP8266_WiFi_hostname,
   ESP8266_swSer_begin,
@@ -220,12 +287,12 @@ const SoC_ops_t ESP8266_ops = {
   ESP8266_WiFiUDP_stopAll,
   ESP8266_Battery_setup,
   ESP8266_Battery_voltage,
-  ESP8266_EPD_setup,
-  ESP8266_EPD_fini,
-  ESP8266_EPD_is_ready,
-  ESP8266_EPD_update,
+  ESP8266_Display_setup,
+  ESP8266_Display_loop,
+  ESP8266_Display_fini,
+  ESP8266_Display_is_ready,
+  ESP8266_Display_update,
   ESP8266_WiFi_Receive_UDP,
-  ESP8266_WiFi_Transmit_UDP,
   ESP8266_WiFi_clients_count,
   ESP8266_DB_init,
   ESP8266_DB_query,
@@ -236,7 +303,8 @@ const SoC_ops_t ESP8266_ops = {
   ESP8266_Button_fini,
   ESP8266_WDT_setup,
   ESP8266_WDT_fini,
-  NULL
+  NULL,
+  NULL,
 };
 
 #endif /* ESP8266 */

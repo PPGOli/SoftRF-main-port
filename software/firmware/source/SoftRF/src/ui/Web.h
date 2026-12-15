@@ -1,6 +1,6 @@
 /*
  * WebHelper.h
- * Copyright (C) 2016-2021 Linar Yusupov
+ * Copyright (C) 2016-2026 Linar Yusupov
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -21,13 +21,11 @@
 
 #include "../system/SoC.h"
 
-#if defined(ARDUINO) && !defined(EXCLUDE_WIFI)
+#if defined(ARDUINO) && !defined(EXCLUDE_WIFI) && !defined(USING_WIFI101_GENERIC)
 #include <WiFiClient.h>
 #endif /* ARDUINO */
 
-#include <TinyGPS++.h>
-
-#include "../driver/Settings.h"
+#include "../driver/EEPROM.h"
 #include "../driver/RF.h"
 
 #define BOOL_STR(x) (x ? "true":"false")
@@ -41,14 +39,20 @@ void Web_fini(void);
 void Hex2Bin(String, byte *);
 #endif
 
-extern uint32_t tx_packets_counter, rx_packets_counter;
-//extern byte TxBuffer[PKT_SIZE];
+extern const char about_html[] PROGMEM;
+
+extern char *Root_content();
+extern char *Settings_content();
+extern char *Input_content();
+
 extern String TxDataTemplate;
 
 #if defined(ARDUINO) && !defined(EXCLUDE_WIFI)
+#ifndef Serial_setDebugOutput
+#define Serial_setDebugOutput(x) Serial.setDebugOutput(x)
+#endif /* Serial_setDebugOutput */
+
 extern WiFiClient client;
 #endif /* ARDUINO */
-
-extern TinyGPSPlus gps;
 
 #endif /* WEBHELPER_H */

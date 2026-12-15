@@ -37,34 +37,31 @@ extern uint8_t _FS_end;
 #define MENU_FS_SIZE ((uint32_t)(&_FS_end - &_FS_start))
 
 // CircuitPython partition scheme with
-// - start address = 1 MB (Pico), 1.5 MB (Pico W)
+// - start address = 1 MB,
 // - size = total flash - 1 MB + 4KB (since CPY does not reserve EEPROM from
 // arduino core)
-#if defined(ARDUINO_RASPBERRY_PI_PICO_W)
-const uint32_t Adafruit_FlashTransport_RP2040::CPY_START_ADDR = (1536 * 1024);
-#else
 const uint32_t Adafruit_FlashTransport_RP2040::CPY_START_ADDR =
     (1 * 1024 * 1024);
-#endif
 const uint32_t Adafruit_FlashTransport_RP2040::CPY_SIZE =
     (((uint32_t)&_FS_end) -
      (XIP_BASE + Adafruit_FlashTransport_RP2040::CPY_START_ADDR) + 4096);
 
-static inline void fl_lock(bool idle) {
+static inline void fl_lock(void) {
   noInterrupts();
-  if (idle)
-    rp2040.idleOtherCore();
+#if !defined(ARDUINO_ARCH_MBED)
+  rp2040.idleOtherCore();
+#endif /* ARDUINO_ARCH_MBED */
 }
 
-static inline void fl_unlock(bool idle) {
-  if (idle)
-    rp2040.resumeOtherCore();
+static inline void fl_unlock(void) {
+#if !defined(ARDUINO_ARCH_MBED)
+  rp2040.resumeOtherCore();
+#endif /* ARDUINO_ARCH_MBED */
   interrupts();
 }
 
 Adafruit_FlashTransport_RP2040::Adafruit_FlashTransport_RP2040(
-    uint32_t start_addr, uint32_t size, bool idle)
-    : _idle_other_core_on_write(idle) {
+    uint32_t start_addr, uint32_t size) {
   _cmd_read = SFLASH_CMD_READ;
   _addr_len = 3; // work with most device if not set
 
@@ -86,7 +83,7 @@ Adafruit_FlashTransport_RP2040::Adafruit_FlashTransport_RP2040(
 void Adafruit_FlashTransport_RP2040::begin(void) {
   _flash_dev.total_size = _size;
 
-  // Read the RDID register only for JEDEC ID
+  // Read the RDID register to get the flash capacity.
   uint8_t const cmd[] = {
       0x9f,
       0,
@@ -94,9 +91,11 @@ void Adafruit_FlashTransport_RP2040::begin(void) {
       0,
   };
   uint8_t data[4];
-  fl_lock(_idle_other_core_on_write);
+  fl_lock();
+#if !defined(ARDUINO_ARCH_MBED)
   flash_do_cmd(cmd, data, 4);
-  fl_unlock(_idle_other_core_on_write);
+#endif /* ARDUINO_ARCH_MBED */
+  fl_unlock();
 
   uint8_t *jedec_ids = data + 1;
 
@@ -128,9 +127,9 @@ bool Adafruit_FlashTransport_RP2040::runCommand(uint8_t command) {
 
   switch (command) {
   case SFLASH_CMD_ERASE_CHIP:
-    fl_lock(_idle_other_core_on_write);
+    fl_lock();
     flash_range_erase(_start_addr, _size);
-    fl_unlock(_idle_other_core_on_write);
+    fl_unlock();
     break;
 
   // do nothing, mostly write enable
@@ -178,9 +177,9 @@ bool Adafruit_FlashTransport_RP2040::eraseCommand(uint8_t command,
     return false;
   }
 
-  fl_lock(_idle_other_core_on_write);
+  fl_lock();
   flash_range_erase(_start_addr + addr, erase_sz);
-  fl_unlock(_idle_other_core_on_write);
+  fl_unlock();
 
   return true;
 }
@@ -202,9 +201,9 @@ bool Adafruit_FlashTransport_RP2040::writeMemory(uint32_t addr,
     return false;
   }
 
-  fl_lock(_idle_other_core_on_write);
+  fl_lock();
   flash_range_program(_start_addr + addr, data, len);
-  fl_unlock(_idle_other_core_on_write);
+  fl_unlock();
   return true;
 }
 
