@@ -28,6 +28,7 @@
 #include "../../driver/Battery.h"
 #include "../../driver/Baro.h"
 #include "../../TrafficHelper.h"
+#include "../../Wind.h"
 
 #define ADDR_TO_HEX_STR(s, c) (s += String((c) < 0x10 ? "0" : "") + String((c), HEX))
 
@@ -64,6 +65,7 @@ const char *NMEA_CallSign_Prefix[] = {
 
 #define isTimeToPGRMZ() (millis() - PGRMZ_TimeMarker > 1000)
 unsigned long PGRMZ_TimeMarker = 0;
+static unsigned long Wind_TimeMarker = 0;
 
 #if defined(ENABLE_AHRS)
 #include "../../driver/AHRSHelper.h"
@@ -238,6 +240,7 @@ void NMEA_setup()
 #endif /* USE_NMEALIB */
 
   PGRMZ_TimeMarker = millis();
+  Wind_TimeMarker = millis();
 
 #if defined(ENABLE_AHRS)
   RPYL_TimeMarker = millis();
@@ -246,6 +249,15 @@ void NMEA_setup()
 
 void NMEA_loop()
 {
+  if (settings->nmea_s && wind_estimate_valid &&
+      millis() - Wind_TimeMarker >= 123000UL) {
+    snprintf_P(NMEABuffer, sizeof(NMEABuffer),
+               PSTR("$PSWSD,%.1f,%.0f*"),
+               wind_speed / _GPS_MPS_PER_KNOT, wind_direction);
+    NMEA_add_checksum(NMEABuffer, sizeof(NMEABuffer) - strlen(NMEABuffer));
+    NMEA_Out(settings->nmea_out, (byte *) NMEABuffer, strlen(NMEABuffer), false);
+    Wind_TimeMarker = millis();
+  }
 
   if (settings->nmea_s && ThisAircraft.pressure_altitude != 0.0 && isTimeToPGRMZ()) {
 

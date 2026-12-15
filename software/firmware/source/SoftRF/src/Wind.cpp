@@ -21,11 +21,13 @@ static const float KNOTS_TO_MPS = 0.514444f;
 static const float DEGREES_TO_RADIANS = 0.0174532925f;
 static const float RADIANS_TO_DEGREES = 57.2957795f;
 static const float METERS_PER_DEGREE = 111319.5f;
+static const unsigned long WIND_ESTIMATE_TIMEOUT_MS = 1200000UL;
 
 float wind_speed = 0.0f;
 float wind_direction = 0.0f;
 bool wind_estimate_valid = false;
 uint32_t wind_estimate_time = 0;
+static unsigned long wind_estimate_marker;
 
 static bool has_previous_sample;
 static uint32_t previous_sample_time;
@@ -106,6 +108,7 @@ static void update_wind_estimate()
 
   wind_estimate_valid = true;
   wind_estimate_time = ThisAircraft.timestamp;
+  wind_estimate_marker = millis();
   reset_circle();
 }
 
@@ -164,6 +167,11 @@ static void update_flight_state()
 
 void Wind_update(bool valid_fix)
 {
+  if (wind_estimate_valid &&
+      millis() - wind_estimate_marker >= WIND_ESTIMATE_TIMEOUT_MS) {
+    wind_estimate_valid = false;
+  }
+
   if (!valid_fix) {
     has_previous_sample = false;
     reset_circle();
@@ -187,6 +195,12 @@ void Wind_update(bool valid_fix)
   const float course = ThisAircraft.course;
   const float speed_mps = ThisAircraft.speed * KNOTS_TO_MPS;
   const uint32_t sample_time = ThisAircraft.timestamp;
+
+  if (!isfinite(course) || !isfinite(speed_mps)) {
+    has_previous_sample = false;
+    reset_circle();
+    return;
+  }
 
   if (!has_previous_sample) {
     has_previous_sample = true;
@@ -216,7 +230,7 @@ void Wind_update(bool valid_fix)
   accumulated_east_speed += speed_mps * sinf(course * DEGREES_TO_RADIANS);
   ++accumulated_samples;
 
-  if (accumulated_turn >= 300.0f && accumulated_samples >= 12) {
+  if (accumulated_turn >= 360.0f && accumulated_samples >= 12) {
     update_wind_estimate();
   }
 }

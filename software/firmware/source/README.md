@@ -356,6 +356,10 @@ Without valid GNSS time the radio falls back to the primary protocol. PAW
 requires an explicitly configured EU, UK, or RU band. When FLARM and ADS-L are
 selected together, slot 0 uses their shared receive sync word.
 
+With NMEA sensor output enabled, a valid wind estimate is sent every 123
+seconds as `$PSWSD` (speed in knots and direction in degrees). Estimates
+expire after 20 minutes without a new full circle.
+
 <br>
 
 ## SAMD21
