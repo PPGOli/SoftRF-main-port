@@ -536,7 +536,8 @@ static void SetPacketParamsFsk (u2_t rps, int len, u1_t quirks) {
     uint8_t SyncWordLength = LMIC.protocol->syncword_size << 3;
     if (quirks == RX_QUIRKS) {
       /* Work around premature P3I syncword detection */
-      if (LMIC.protocol->syncword_size == 2) {
+      if (LMIC.protocol->syncword_size == 2 &&
+          LMIC.protocol->type != RF_PROTOCOL_FLR_ADSL) {
           SyncWordLength += SyncWordLength;
       }
     }
@@ -649,7 +650,8 @@ static void SetSyncWordFsk (uint8_t quirks) {
 //    WriteRegs(REG_SYNCWORD0, buf, 3);
     if (quirks == RX_QUIRKS) {
       /* Work around premature P3I syncword detection */
-      if (LMIC.protocol->syncword_size == 2) {
+      if (LMIC.protocol->syncword_size == 2 &&
+          LMIC.protocol->type != RF_PROTOCOL_FLR_ADSL) {
         uint8_t preamble = LMIC.protocol->preamble_type == RF_PREAMBLE_TYPE_AA ? 0xAA : 0x55;
         WriteReg (REG_SYNCWORD0, preamble);
         WriteReg (REG_SYNCWORD1, preamble);

@@ -61,6 +61,34 @@ const rf_proto_desc_t legacy_proto_desc = {
   .slot1           = {800, 1200}
 };
 
+#if defined(SOFTRF_ENABLE_PAW)
+const rf_proto_desc_t flr_adsl_proto_desc = {
+  .name            = {'F','L','R','-','A','D','S','L'},
+  .type            = RF_PROTOCOL_FLR_ADSL,
+  .modulation_type = RF_MODULATION_TYPE_2FSK,
+  .preamble_type   = LEGACY_PREAMBLE_TYPE,
+  .preamble_size   = LEGACY_PREAMBLE_SIZE,
+  .syncword        = {0x56, 0x66},
+  .syncword_size   = 2,
+  .net_id          = 0,
+  .payload_type    = RF_PAYLOAD_INVERTED,
+  .payload_size    = LEGACY_PAYLOAD_SIZE + 3,
+  .payload_offset  = 0,
+  .crc_type        = LEGACY_CRC_TYPE,
+  .crc_size        = LEGACY_CRC_SIZE,
+  .bitrate         = RF_BITRATE_100KBPS,
+  .deviation       = RF_FREQUENCY_DEVIATION_50KHZ,
+  .whitening       = RF_WHITENING_MANCHESTER,
+  .bandwidth       = RF_RX_BANDWIDTH_SS_125KHZ,
+  .air_time        = LEGACY_AIR_TIME,
+  .tm_type         = RF_TIMING_2SLOTS_PPS_SYNC,
+  .tx_interval_min = LEGACY_TX_INTERVAL_MIN,
+  .tx_interval_max = LEGACY_TX_INTERVAL_MAX,
+  .slot0           = {400, 800},
+  .slot1           = {800, 1200}
+};
+#endif
+
 /*
  * FTD-014. Speed threshold in m/sec.
  * The aircraft is treated as on ground if its horizontal

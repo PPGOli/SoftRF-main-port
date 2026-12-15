@@ -33,6 +33,7 @@ enum
 	RF_PROTOCOL_EID,       /* UAS eID */
 	RF_PROTOCOL_GOTENNA,   /* goTenna Mesh */
 	RF_PROTOCOL_PAW,       /* PilotAware ADS-L over P3I framing */
+	RF_PROTOCOL_FLR_ADSL,  /* Internal receive-only combined sync */
 };
 
 enum

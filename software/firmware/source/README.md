@@ -341,9 +341,9 @@ You will need to have an ST-LINK/V2 USB adapter connected in order to put the fi
 ### Experimental MB port
 
 The nRF52 SX1262 port is incomplete and has not been validated on hardware.
-Do not rely on it for collision avoidance. Combined FLARM/ADS-L reception,
-the fork's optional third protocol, and additional recording features are not
-yet ported.
+Do not rely on it for collision avoidance. Combined FLARM/ADS-L reception is
+experimental; the fork's optional third protocol and additional recording
+features are not yet ported.
 
 The primary RF protocol is configured with the existing `$PSRFC` interface.
 The experimental alternate protocol can be queried with `$PSRFM,?*49` and set
@@ -353,7 +353,8 @@ with `$PSRFM,1,<number>*<checksum>`. Values are 0 (FLARM), 1 (OGNTP),
 Send the sentence with CRLF; setting it stores the configuration and restarts.
 Alternate operation requires normal mode, an SX1262, and valid GNSS time.
 Without valid GNSS time the radio falls back to the primary protocol. PAW
-requires an explicitly configured EU, UK, or RU band.
+requires an explicitly configured EU, UK, or RU band. When FLARM and ADS-L are
+selected together, slot 0 uses their shared receive sync word.
 
 <br>
 

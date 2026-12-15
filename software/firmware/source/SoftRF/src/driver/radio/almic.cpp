@@ -79,6 +79,9 @@ static void sx12xx_rx(osjobcb_t func);
 static bool sx12xx_receive_complete = false;
 bool sx12xx_receive_active = false;
 static bool sx12xx_transmit_complete = false;
+#if defined(SOFTRF_ENABLE_PAW)
+static uint8_t sx12xx_received_protocol = RF_MULTI_DISABLED;
+#endif
 
 static int8_t sx12xx_channel_prev = (int8_t) -1;
 
@@ -722,7 +725,15 @@ static bool sx12xx_receive()
       return false;
     }
 
-    u1_t size = LMIC.dataLen - LMIC.protocol->payload_offset - LMIC.protocol->crc_size;
+    u1_t crc_size = LMIC.protocol->crc_size;
+#if defined(SOFTRF_ENABLE_PAW)
+    if (LMIC.protocol->type == RF_PROTOCOL_FLR_ADSL) {
+      RF_last_rx_protocol = sx12xx_received_protocol;
+      crc_size = sx12xx_received_protocol == RF_PROTOCOL_ADSL_860 ?
+                 ADSL_CRC_SIZE : LEGACY_CRC_SIZE;
+    }
+#endif
+    u1_t size = LMIC.dataLen - LMIC.protocol->payload_offset - crc_size;
 
 #if defined(SOFTRF_ENABLE_FNF)
     if (LMIC.protocol->type == RF_PROTOCOL_FANET &&
@@ -862,6 +873,19 @@ static void sx12xx_rx_func (osjob_t* job) {
     return;
   }
 
+#if defined(SOFTRF_ENABLE_PAW)
+  if (LMIC.protocol->type == RF_PROTOCOL_FLR_ADSL) {
+    size_t length = LMIC.dataLen;
+    sx12xx_received_protocol = MultiRF_decode_combined(LMIC.frame, &length);
+    if (sx12xx_received_protocol == RF_MULTI_DISABLED) return;
+    LMIC.dataLen = length;
+    if (sx12xx_received_protocol == RF_PROTOCOL_ADSL_860) {
+      sx12xx_receive_complete = ADSL_Packet::checkPI(LMIC.frame, LMIC.dataLen) == 0;
+      return;
+    }
+  }
+#endif
+
   switch (LMIC.protocol->crc_type)
   {
   case RF_CHECKSUM_TYPE_GALLAGER:
@@ -888,6 +912,9 @@ static void sx12xx_rx_func (osjob_t* job) {
   switch (LMIC.protocol->type)
   {
   case RF_PROTOCOL_LEGACY:
+#if defined(SOFTRF_ENABLE_PAW)
+  case RF_PROTOCOL_FLR_ADSL:
+#endif
     /* take in account NRF905/FLARM "address" bytes */
     crc16 = update_crc_ccitt(crc16, 0x31);
     crc16 = update_crc_ccitt(crc16, 0xFA);

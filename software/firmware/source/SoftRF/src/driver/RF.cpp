@@ -84,10 +84,22 @@ static const rf_proto_desc_t *multi_descriptor(uint8_t protocol)
     case RF_PROTOCOL_LEGACY:   return &legacy_proto_desc;
     case RF_PROTOCOL_OGNTP:    return &ogntp_proto_desc;
     case RF_PROTOCOL_ADSL_860: return &adsl_proto_desc;
+    case RF_PROTOCOL_FLR_ADSL: return &flr_adsl_proto_desc;
     case RF_PROTOCOL_FANET:    return &fanet_proto_desc;
     case RF_PROTOCOL_PAW:      return &paw_proto_desc;
     default:                   return NULL;
   }
+}
+
+static bool multi_combined_decode(void *packet, ufo_t *aircraft, ufo_t *target)
+{
+  if (RF_last_rx_protocol == RF_PROTOCOL_LEGACY) {
+    return legacy_decode(packet, aircraft, target);
+  }
+  if (RF_last_rx_protocol == RF_PROTOCOL_ADSL_860) {
+    return adsl_decode(packet, aircraft, target);
+  }
+  return false;
 }
 
 static void multi_set_codecs(uint8_t receive, uint8_t transmit)
@@ -96,6 +108,7 @@ static void multi_set_codecs(uint8_t receive, uint8_t transmit)
     case RF_PROTOCOL_LEGACY:   protocol_decode = &legacy_decode; break;
     case RF_PROTOCOL_OGNTP:    protocol_decode = &ogntp_decode;  break;
     case RF_PROTOCOL_ADSL_860: protocol_decode = &adsl_decode;   break;
+    case RF_PROTOCOL_FLR_ADSL: protocol_decode = &multi_combined_decode; break;
     case RF_PROTOCOL_FANET:    protocol_decode = &fanet_decode;  break;
     case RF_PROTOCOL_PAW:      protocol_decode = &paw_decode;    break;
     default:                   protocol_decode = NULL;           break;
@@ -113,7 +126,9 @@ static void multi_set_codecs(uint8_t receive, uint8_t transmit)
 static void multi_tune(uint8_t protocol, uint32_t second, uint8_t slot)
 {
   const rf_proto_desc_t *descriptor = multi_descriptor(protocol);
-  RF_FreqPlan.setPlan(settings->band, protocol);
+  RF_FreqPlan.setPlan(settings->band,
+                      protocol == RF_PROTOCOL_FLR_ADSL ?
+                      RF_PROTOCOL_LEGACY : protocol);
   uint8_t ogn = protocol == RF_PROTOCOL_OGNTP ||
                 protocol == RF_PROTOCOL_ADSL_860;
   int8_t channel = RF_FreqPlan.getChannel(second, slot, ogn);
@@ -642,7 +657,9 @@ bool RF_Receive(void)
 
   if (rval) {
 #if defined(SOFTRF_ENABLE_PAW)
-    RF_last_rx_protocol = multi_scheduled ? multi_rx_protocol : settings->rf_protocol;
+    if (!multi_scheduled || multi_rx_protocol != RF_PROTOCOL_FLR_ADSL) {
+      RF_last_rx_protocol = multi_scheduled ? multi_rx_protocol : settings->rf_protocol;
+    }
 #else
     RF_last_rx_protocol = settings->rf_protocol;
 #endif

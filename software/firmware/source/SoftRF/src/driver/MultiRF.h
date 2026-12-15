@@ -10,6 +10,7 @@
 #define SOFTRF_MULTIRF_H
 
 #include <stdint.h>
+#include <stddef.h>
 #include <protocol.h>
 
 static const uint8_t RF_MULTI_DISABLED = 0xff;
@@ -72,7 +73,11 @@ static inline MultiRFSlot MultiRF_select(uint8_t primary, uint8_t alternate,
   bool paw = primary == RF_PROTOCOL_PAW || alternate == RF_PROTOCOL_PAW;
   bool fourth_second = (time & 3) == 3;
 
-  if (fanet && paw) {
+  if ((primary == RF_PROTOCOL_LEGACY && alternate == RF_PROTOCOL_ADSL_860) ||
+      (primary == RF_PROTOCOL_ADSL_860 && alternate == RF_PROTOCOL_LEGACY)) {
+    if (!slot) result.receive = RF_PROTOCOL_FLR_ADSL;
+    if (!slot && fourth_second) result.transmit = alternate;
+  } else if (fanet && paw) {
     result.receive = MultiRF_fanet_paw_receive(primary, slot ? time : time - 1);
     result.transmit = slot && ((time & 7) == 3 || (time & 7) == 6) ?
                       RF_PROTOCOL_FANET : RF_PROTOCOL_PAW;
@@ -93,6 +98,29 @@ static inline MultiRFSlot MultiRF_select(uint8_t primary, uint8_t alternate,
     result.transmit = alternate;
   }
   return result;
+}
+
+static inline uint8_t MultiRF_decode_combined(uint8_t *frame, size_t *length)
+{
+  if (!frame || !length || *length < 29) return RF_MULTI_DISABLED;
+
+  uint8_t protocol;
+  size_t decoded_length;
+  if (frame[0] == 0x63 && frame[1] == 0xf5) {
+    protocol = RF_PROTOCOL_LEGACY;
+    decoded_length = 26;
+  } else if (frame[0] == 0xe4 && frame[1] == 0x96) {
+    protocol = RF_PROTOCOL_ADSL_860;
+    decoded_length = 24;
+  } else {
+    return RF_MULTI_DISABLED;
+  }
+
+  for (size_t i = 0; i < decoded_length; ++i) {
+    frame[i] = (uint8_t) ((frame[i + 2] << 7) | (frame[i + 3] >> 1));
+  }
+  *length = decoded_length;
+  return protocol;
 }
 
 #endif

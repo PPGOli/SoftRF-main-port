@@ -55,6 +55,7 @@
 #define SOFTRF_ENABLE_PAW
 #include "../protocol/radio/PAW.h"
 #include "MultiRF.h"
+extern const rf_proto_desc_t flr_adsl_proto_desc;
 #endif
 
 #define maxof2(a,b)       (a > b ? a : b)
