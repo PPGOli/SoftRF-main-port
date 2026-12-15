@@ -42,6 +42,13 @@
 #include "../../protocol/data/GDL90.h"
 #include "../../protocol/data/D1090.h"
 
+#if defined(ARDUINO_ARCH_NRF52)
+#include "../M1BluetoothPower.h"
+static bool m1_ble_active;
+static bool m1_ble_shutdown_ok;
+static uint32_t m1_ble_last_active;
+#endif
+
 /*
  * SensorBox Serivce: aba27100-143b-4b81-a444-edcd0000f020
  * Navigation       : aba27100-143b-4b81-a444-edcd0000f022
@@ -450,6 +457,12 @@ void disconnect_callback(uint16_t conn_handle, uint8_t reason)
 
 void nRF5x_Bluetooth_setup()
 {
+#if defined(ARDUINO_ARCH_NRF52)
+  if (nRF52_is_m1()) {
+    m1_ble_active = true;
+    m1_ble_last_active = millis();
+  }
+#endif
   char id_06x[8];
   snprintf(id_06x, sizeof(id_06x),"%06x", SoC->getChipId() & 0x00FFFFFFU);
   BT_name += "-";
@@ -537,14 +550,33 @@ void nRF5x_Bluetooth_setup()
  End of Adafruit licensed text
 *********************************************************************/
 
+static void nRF5x_Bluetooth_fini();
+
 static void nRF5x_Bluetooth_loop()
 {
+#if defined(ARDUINO_ARCH_NRF52)
+  if (nRF52_is_m1()) {
+    if (!m1_ble_active) return;
+    if ((settings->power_save & 1) &&
+        M1BluetoothPower_expired(millis(), Bluefruit.connected(), &m1_ble_last_active)) {
+      nRF5x_Bluetooth_fini();
+      if (m1_ble_shutdown_ok) Serial.println(F("$PSRFS,BT_OFF"));
+      return;
+    }
+  }
+#endif
   // notify changed value
   // bluetooth stack will go into congestion, if too many packets are sent
-  if ( Bluefruit.connected()              &&
-       bleuart_HM10.notifyEnabled()       &&
+  if ( Bluefruit.connected() &&
        (millis() - BLE_Notify_TimeMarker > 10)) { /* < 18000 baud */
-    bleuart_HM10.flushTXD();
+    if (bleuart_HM10.notifyEnabled()) {
+      bleuart_HM10.flushTXD();
+    }
+#if !defined(EXCLUDE_NUS)
+    if (bleuart_NUS.notifyEnabled()) {
+      bleuart_NUS.flushTXD();
+    }
+#endif /* EXCLUDE_NUS */
 
     BLE_Notify_TimeMarker = millis();
   }
@@ -592,10 +624,20 @@ static void nRF5x_Bluetooth_loop()
 
 static void nRF5x_Bluetooth_fini()
 {
+#if defined(ARDUINO_ARCH_NRF52)
+  if (nRF52_is_m1()) {
+    if (!m1_ble_active) return;
+    m1_ble_active = false;
+  }
+#endif
   uint8_t sd_en = 0;
 
 #if defined(ARDUINO_ARCH_NRF52)
-  (void) sd_softdevice_is_enabled(&sd_en);
+  uint32_t sd_status = sd_softdevice_is_enabled(&sd_en);
+  if (nRF52_is_m1() && sd_status != NRF_SUCCESS) {
+    m1_ble_shutdown_ok = false;
+    Serial.println(F("ERROR: cannot determine Bluetooth shutdown status."));
+  }
 #endif /* ARDUINO_ARCH_NRF52 */
 
   if ( Bluefruit.connected() ) {
@@ -617,7 +659,13 @@ static void nRF5x_Bluetooth_fini()
   }
 
 #if defined(ARDUINO_ARCH_NRF52)
-  if (sd_en) sd_softdevice_disable();
+  if (sd_en && sd_status == NRF_SUCCESS)
+    sd_status = sd_softdevice_disable();
+  if (nRF52_is_m1()) {
+    m1_ble_shutdown_ok = sd_status == NRF_SUCCESS;
+    if (!m1_ble_shutdown_ok)
+      Serial.println(F("ERROR: Bluetooth shutdown failed."));
+  }
 #endif /* ARDUINO_ARCH_NRF52 */
 }
 
@@ -625,20 +673,22 @@ static int nRF5x_Bluetooth_available()
 {
   int rval = 0;
 
+#if defined(ARDUINO_ARCH_NRF52)
+  if (nRF52_is_m1() && !m1_ble_active) return 0;
+#endif
   if ( !Bluefruit.connected() ) {
     return rval;
   }
 
-  /* Give priority to HM-10 input */
-  if ( bleuart_HM10.notifyEnabled() ) {
-    return bleuart_HM10.available();
-  }
-
 #if !defined(EXCLUDE_NUS)
   if ( bleuart_NUS.notifyEnabled() ) {
-    rval = bleuart_NUS.available();
+    return bleuart_NUS.available();
   }
 #endif /* EXCLUDE_NUS */
+
+  if ( bleuart_HM10.notifyEnabled() ) {
+    rval = bleuart_HM10.available();
+  }
 
   return rval;
 }
@@ -647,20 +697,22 @@ static int nRF5x_Bluetooth_read()
 {
   int rval = -1;
 
+#if defined(ARDUINO_ARCH_NRF52)
+  if (nRF52_is_m1() && !m1_ble_active) return -1;
+#endif
   if ( !Bluefruit.connected() ) {
     return rval;
   }
 
-  /* Give priority to HM-10 input */
-  if ( bleuart_HM10.notifyEnabled() ) {
-    return bleuart_HM10.read();
-  }
-
 #if !defined(EXCLUDE_NUS)
   if ( bleuart_NUS.notifyEnabled() ) {
-    rval = bleuart_NUS.read();
+    return bleuart_NUS.read();
   }
 #endif /* EXCLUDE_NUS */
+
+  if ( bleuart_HM10.notifyEnabled() ) {
+    rval = bleuart_HM10.read();
+  }
 
   return rval;
 }
@@ -669,20 +721,22 @@ static size_t nRF5x_Bluetooth_write(const uint8_t *buffer, size_t size)
 {
   size_t rval = size;
 
+#if defined(ARDUINO_ARCH_NRF52)
+  if (nRF52_is_m1() && !m1_ble_active) return 0;
+#endif
   if ( !Bluefruit.connected() ) {
     return rval;
   }
 
-  /* Give priority to HM-10 output */
-  if ( bleuart_HM10.notifyEnabled() && size > 0) {
-    return bleuart_HM10.write(buffer, size);
-  }
-
 #if !defined(EXCLUDE_NUS)
   if ( bleuart_NUS.notifyEnabled() && size > 0) {
-    rval = bleuart_NUS.write(buffer, size);
+    return bleuart_NUS.write(buffer, size);
   }
 #endif /* EXCLUDE_NUS */
+
+  if ( bleuart_HM10.notifyEnabled() && size > 0) {
+    rval = bleuart_HM10.write(buffer, size);
+  }
 
   return rval;
 }

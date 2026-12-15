@@ -23,6 +23,9 @@
 #include "LED.h"
 #include "Battery.h"
 #include "../TrafficHelper.h"
+#if defined(ARDUINO_ARCH_NRF52)
+#include "../platform/M1LED.h"
+#endif
 
 extern uint32_t tx_packets_counter, rx_packets_counter;
 static uint32_t prev_tx_packets_counter = 0;
@@ -51,7 +54,11 @@ void LED_setup() {
   if (status_LED != SOC_UNUSED_PIN) {
     pinMode(status_LED, OUTPUT);
     /* Indicate positive power supply */
-    digitalWrite(status_LED, LED_STATE_ON);
+#if defined(ARDUINO_ARCH_NRF52)
+    if (nRF52_is_m1()) digitalWrite(status_LED, HIGH);
+    else
+#endif
+      digitalWrite(status_LED, LED_STATE_ON);
   }
 #endif /* EXCLUDE_STATUS_LED */
 }
@@ -203,6 +210,16 @@ void LED_DisplayTraffic() {
 
 void LED_loop() {
 #if !defined(EXCLUDE_STATUS_LED)
+#if defined(ARDUINO_ARCH_NRF52)
+  if (nRF52_is_m1()) {
+    M1LEDLevels levels = M1LED_levels(Battery_voltage() > Battery_threshold(),
+                                      digitalRead(SOC_GPIO_PIN_M1_VUSB_SEN) != LOW,
+                                      isValidFix(), millis());
+    digitalWrite(SOC_GPIO_LED_M1_RED_PWR, levels.power ? HIGH : LOW);
+    digitalWrite(SOC_GPIO_LED_M1_BLUE, levels.gps ? HIGH : LOW);
+    return;
+  }
+#endif
   if (status_LED != SOC_UNUSED_PIN) {
     if (Battery_voltage() > Battery_threshold() ) {
       /* Indicate positive power supply */

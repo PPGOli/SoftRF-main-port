@@ -51,6 +51,10 @@ void NMEA_fini();
 void NMEA_Export(void);
 void NMEA_Position(void);
 void NMEA_Out(uint8_t, byte *, size_t, bool);
+#if defined(ARDUINO_ARCH_NRF52)
+bool NMEA_M1_secondary_enabled(uint8_t mask, uint8_t species);
+void NMEA_M1_route(bool primary, bool secondary, byte *, size_t, bool);
+#endif
 void NMEA_GGA(void);
 void NMEA_add_checksum(char *, size_t);
 

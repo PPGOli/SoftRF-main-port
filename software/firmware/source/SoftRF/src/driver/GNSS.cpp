@@ -31,6 +31,14 @@
 #include "Battery.h"
 #include "../protocol/data/D1090.h"
 
+#if defined(ARDUINO_ARCH_NRF52)
+#include "../platform/M1NMEA.h"
+#endif
+
+#if defined(USE_NMEA_CFG) && defined(ARDUINO_ARCH_NRF52) && defined(SOFTRF_ENABLE_PAW)
+#include "../protocol/data/M1Config.h"
+#endif
+
 #if !defined(EXCLUDE_EGM96)
 #include <egm96s.h>
 #endif /* EXCLUDE_EGM96 */
@@ -1696,9 +1704,17 @@ void PickGNSSFix()
     isValidSentence = gnss.encode(GNSSbuf[GNSS_cnt]);
     if (GNSSbuf[GNSS_cnt] == '\r' && isValidSentence) {
       for (ndx = GNSS_cnt - 4; ndx >= 0; ndx--) { // skip CS and *
-        if (settings->nmea_g && (GNSSbuf[ndx] == '$') && (GNSSbuf[ndx+1] == 'G')) {
+        if ((settings->nmea_g
+#if defined(ARDUINO_ARCH_NRF52)
+             || NMEA_M1_secondary_enabled(m1_nmea2.gnss, 1)
+#endif
+            ) && (GNSSbuf[ndx] == '$') && (GNSSbuf[ndx+1] == 'G')) {
 
           size_t write_size = GNSS_cnt - ndx + 1;
+#if defined(ARDUINO_ARCH_NRF52)
+          if (nRF52_is_m1() && !M1NMEA_basic_gnss(&GNSSbuf[ndx], write_size))
+            break;
+#endif
 
 #if 0
           if (!strncmp((char *) &GNSSbuf[ndx+3], "GGA,", strlen("GGA,"))) {
@@ -1727,7 +1743,18 @@ void PickGNSSFix()
           else
 #endif
           {
+#if defined(ARDUINO_ARCH_NRF52)
+            if (nRF52_is_m1() && m1_gn_to_gp &&
+                !M1NMEA_to_gp(&GNSSbuf[ndx], write_size)) {
+              Serial.println(F("ERROR: cannot convert GNSS talker ID."));
+              break;
+            }
+            NMEA_M1_route(settings->nmea_g,
+                          NMEA_M1_secondary_enabled(m1_nmea2.gnss, 1),
+                          &GNSSbuf[ndx], write_size, true);
+#else
             NMEA_Out(settings->nmea_out, &GNSSbuf[ndx], write_size, true);
+#endif
           }
 
           break;
@@ -1738,6 +1765,13 @@ void PickGNSSFix()
       NMEA_Process_SRF_SKV_Sentences();
 #endif /* USE_NMEA_CFG */
     }
+#if defined(USE_NMEA_CFG) && defined(ARDUINO_ARCH_NRF52) && defined(SOFTRF_ENABLE_PAW)
+    else if (GNSSbuf[GNSS_cnt] == '\n' && isValidSentence &&
+             nRF52_is_m1() &&
+             M1Config_in_buffer(GNSSbuf, GNSS_cnt)) {
+      NMEA_Process_SRF_SKV_Sentences();
+    }
+#endif
 
 #if defined(ENABLE_D1090_INPUT)
     if (GNSSbuf[GNSS_cnt]   == '\n' &&

@@ -27,6 +27,7 @@
 #include "../../../SoftRF.h"
 #include "../../driver/RF.h"
 #include "../../driver/EEPROM.h"
+#include "../../Wind.h"
 
 const rf_proto_desc_t legacy_proto_desc = {
   .name            = {'L','e','g','a','c','y', 0},
@@ -274,6 +275,17 @@ static bool legacy_v6_decode(void *legacy_pkt, ufo_t *this_aircraft, ufo_t *fop)
     fop->ns[2] = pkt->ns[2]; fop->ns[3] = pkt->ns[3];
     fop->ew[0] = pkt->ew[0]; fop->ew[1] = pkt->ew[1];
     fop->ew[2] = pkt->ew[2]; fop->ew[3] = pkt->ew[3];
+#if defined(ARDUINO_ARCH_NRF52)
+    fop->m1_v7_motion = false;
+    fop->m1_v7_turnrate = 0;
+    fop->m1_v7_sample_ms = 0;
+    fop->m1_v7_circling = 0;
+    fop->m1_v7_airborne = false;
+    fop->m1_v7_relayed = false;
+    fop->m1_target_airborne_known = nRF52_is_m1();
+    fop->m1_target_airborne = fop->m1_target_airborne_known && pkt->airborne;
+    fop->m1_target_relayed = fop->m1_target_airborne_known && pkt->addr_type > 3;
+#endif
 
     return true;
 }
@@ -332,6 +344,12 @@ static size_t legacy_v6_encode(void *legacy_pkt, ufo_t *this_aircraft) {
                       ADDR_TYPE_ICAO : ADDR_TYPE_FLARM); /* ADDR_TYPE_ANONYMOUS */
 #endif
 
+#if defined(ARDUINO_ARCH_NRF52)
+    if (nRF52_is_m1()) {
+      pkt->addr_type = M1Identity_radio_type(m1_identity.method,
+                              settings->rf_protocol == RF_PROTOCOL_OGNTP);
+    }
+#endif
     pkt->parity = 0;
 
     pkt->stealth  = this_aircraft->stealth;
@@ -507,6 +525,10 @@ bool legacy_decode(void *legacy_pkt, ufo_t *this_aircraft, ufo_t *fop) {
 
     uint32_t *wpkt     = (uint32_t *) legacy_pkt;
     uint32_t timestamp = (uint32_t) this_aircraft->timestamp;
+#if defined(SOFTRF_ENABLE_PAW)
+    if (RF_FLR_timestamp_required() && !RF_FLR_timestamp_valid()) return false;
+    timestamp = RF_FLR_timestamp(timestamp);
+#endif
 
     btea(&wpkt[2], -4, xxtea_key);
 
@@ -521,6 +543,16 @@ bool legacy_decode(void *legacy_pkt, ufo_t *this_aircraft, ufo_t *fop) {
     wpkt[3] ^= key_v7[1];
     wpkt[4] ^= key_v7[2];
     wpkt[5] ^= key_v7[3];
+
+#if defined(SOFTRF_ENABLE_PAW)
+    if (RF_FLR_timestamp_valid()) {
+      int time_difference = (int) pkt->tstamp - (int) (timestamp & 0x0f);
+      if (time_difference < -1 || time_difference > 1 ||
+          pkt->ver != 3 || ((const uint8_t *) pkt)[LEGACY_PAYLOAD_SIZE - 1] != 0) {
+        return false;
+      }
+    }
+#endif
 
     fop->protocol      = RF_PROTOCOL_LEGACY;
 
@@ -564,6 +596,20 @@ bool legacy_decode(void *legacy_pkt, ufo_t *this_aircraft, ufo_t *fop) {
     float course       = pkt->course;
     fop->course        = course / 2;
 
+#if defined(ARDUINO_ARCH_NRF52)
+    fop->m1_v7_motion = nRF52_is_m1();
+    fop->m1_v7_sample_ms = fop->m1_v7_motion ? millis() : 0;
+    int16_t turn = (int16_t) descale(pkt->turn, 6, 2);
+    fop->m1_v7_turnrate = fop->m1_v7_motion ? turn * 0.05f : 0.0f;
+    fop->m1_v7_circling = fop->m1_v7_motion && pkt->airborne == 3 ?
+                          (turn < 0 ? -1 : 1) : 0;
+    fop->m1_v7_airborne = fop->m1_v7_motion && pkt->airborne > 1;
+    fop->m1_v7_relayed = fop->m1_v7_motion && (pkt->urgency & 1);
+    fop->m1_target_airborne_known = fop->m1_v7_motion && pkt->airborne != 0;
+    fop->m1_target_airborne = fop->m1_v7_airborne;
+    fop->m1_target_relayed = fop->m1_v7_relayed;
+#endif
+
     /* TODO */
 
 #if 0
@@ -601,6 +647,10 @@ size_t legacy_encode(void *legacy_pkt, ufo_t *this_aircraft) {
     int32_t lon        = (int32_t) (this_aircraft->longitude * 1e7);
     int16_t alt = (int16_t) (this_aircraft->altitude  + this_aircraft->geoid_separation);
     uint32_t timestamp = (uint32_t) this_aircraft->timestamp;
+#if defined(SOFTRF_ENABLE_PAW)
+    if (RF_FLR_timestamp_required() && !RF_FLR_timestamp_valid()) return 0;
+    timestamp = RF_FLR_timestamp(timestamp);
+#endif
 
     float course       = this_aircraft->course;
     float speedf       = this_aircraft->speed * _GPS_MPS_PER_KNOT; /* m/s */
@@ -616,6 +666,12 @@ size_t legacy_encode(void *legacy_pkt, ufo_t *this_aircraft) {
                           ADDR_TYPE_ICAO : ADDR_TYPE_FLARM); /* ADDR_TYPE_ANONYMOUS */
 #endif
 
+#if defined(ARDUINO_ARCH_NRF52)
+    if (nRF52_is_m1()) {
+      pkt->addr_type = M1Identity_radio_type(m1_identity.method,
+                              settings->rf_protocol == RF_PROTOCOL_OGNTP);
+    }
+#endif
     pkt->stealth       = this_aircraft->stealth;
     pkt->no_track      = this_aircraft->no_track;
 
@@ -634,7 +690,14 @@ size_t legacy_encode(void *legacy_pkt, ufo_t *this_aircraft) {
 
     pkt->lon           = (lon / lon_div) & 0xFFFFF;
 
-    pkt->turn          = 0; /* TBD */
+    pkt->turn          = 0;
+#if defined(ARDUINO_ARCH_NRF52)
+    float turnrate = 0;
+    int8_t circling = 0;
+    bool motion_valid = nRF52_is_m1() && Wind_motion(&turnrate, &circling);
+    if (motion_valid)
+      pkt->turn = enscale_signed((int)(turnrate * 20.0f), 6, 2);
+#endif
 
     uint16_t speed10   = (uint16_t) roundf(speedf * 10.0f);
     pkt->hs            = enscale_unsigned(speed10, 8, 2); /* 0 ... 3832 */
@@ -644,6 +707,10 @@ size_t legacy_encode(void *legacy_pkt, ufo_t *this_aircraft) {
 
     pkt->course        = (int) (course * 2);
     pkt->airborne      = ((int) speedf) >= pgm_read_byte(&legacy_GS_threshold[acft_type]) ? 2 : 1;
+#if defined(ARDUINO_ARCH_NRF52)
+    if (motion_valid && pkt->airborne == 2 && circling && fabsf(turnrate) > 6.0f)
+      pkt->airborne = 3;
+#endif
 
 /*
  * TODO

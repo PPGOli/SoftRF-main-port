@@ -102,6 +102,8 @@ typedef struct {
 
 #define FANET_PAYLOAD_SIZE    sizeof(fanet_packet_t)
 #define FANET_HEADER_SIZE     4
+#define FANET_NAME_MAX_SIZE   32
+#define FANET_MAX_PACKET_SIZE (FANET_HEADER_SIZE + FANET_NAME_MAX_SIZE)
 
 #define FANET_AIR_TIME        36   /* in ms */
 

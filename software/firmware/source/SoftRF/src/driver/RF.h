@@ -73,23 +73,23 @@ extern const rf_proto_desc_t flr_adsl_proto_desc;
 //#define MAX_PKT_SIZE  32 /* 48 = UAT LONG_FRAME_DATA_BYTES */
 #if defined(SOFTRF_ENABLE_FNF)
 #define MAX_PKT_SIZE  maxof6(LEGACY_PAYLOAD_SIZE, OGNTP_PAYLOAD_SIZE, \
-                             P3I_PAYLOAD_SIZE, FANET_PAYLOAD_SIZE, \
+                             P3I_PAYLOAD_SIZE, FANET_MAX_PACKET_SIZE, \
                              UAT978_PAYLOAD_SIZE_DL, FNF_MAX_PACKET_SIZE)
 #else
 #define MAX_PKT_SIZE  maxof5(LEGACY_PAYLOAD_SIZE, OGNTP_PAYLOAD_SIZE, \
-                             P3I_PAYLOAD_SIZE, FANET_PAYLOAD_SIZE, \
+                             P3I_PAYLOAD_SIZE, FANET_MAX_PACKET_SIZE, \
                              UAT978_PAYLOAD_SIZE_DL)
 #endif
 #if defined(ENABLE_PROL) || defined(USE_SA8X8)
 #undef  MAX_PKT_SIZE
 #if defined(SOFTRF_ENABLE_FNF)
 #define MAX_PKT_SIZE  maxof2(maxof6(LEGACY_PAYLOAD_SIZE, OGNTP_PAYLOAD_SIZE, \
-                             P3I_PAYLOAD_SIZE, FANET_PAYLOAD_SIZE, \
+                             P3I_PAYLOAD_SIZE, FANET_MAX_PACKET_SIZE, \
                              UAT978_PAYLOAD_SIZE_DL, FNF_MAX_PACKET_SIZE), \
                              APRS_PAYLOAD_SIZE)
 #else
 #define MAX_PKT_SIZE  maxof2(maxof5(LEGACY_PAYLOAD_SIZE, OGNTP_PAYLOAD_SIZE, \
-                             P3I_PAYLOAD_SIZE, FANET_PAYLOAD_SIZE, \
+                             P3I_PAYLOAD_SIZE, FANET_MAX_PACKET_SIZE, \
                              UAT978_PAYLOAD_SIZE_DL), APRS_PAYLOAD_SIZE)
 #endif
 #endif /* ENABLE_PROL */
@@ -97,11 +97,11 @@ extern const rf_proto_desc_t flr_adsl_proto_desc;
 #undef  MAX_PKT_SIZE
 #if defined(SOFTRF_ENABLE_FNF)
 #define MAX_PKT_SIZE  maxof6(LEGACY_PAYLOAD_SIZE, OGNTP_PAYLOAD_SIZE, \
-                             P3I_PAYLOAD_SIZE, FANET_PAYLOAD_SIZE, \
+                             P3I_PAYLOAD_SIZE, FANET_MAX_PACKET_SIZE, \
                              UAT978_PAYLOAD_SIZE_UL, FNF_MAX_PACKET_SIZE)
 #else
 #define MAX_PKT_SIZE  maxof5(LEGACY_PAYLOAD_SIZE, OGNTP_PAYLOAD_SIZE, \
-                             P3I_PAYLOAD_SIZE, FANET_PAYLOAD_SIZE, \
+                             P3I_PAYLOAD_SIZE, FANET_MAX_PACKET_SIZE, \
                              UAT978_PAYLOAD_SIZE_UL)
 #endif
 #endif /* ENABLE_UAT_UPLINK */
@@ -173,6 +173,11 @@ uint8_t parity(uint32_t);
 byte    RF_setup(void);
 void    RF_SetChannel(void);
 void    RF_loop(void);
+#if defined(SOFTRF_ENABLE_PAW)
+uint32_t RF_FLR_timestamp(uint32_t fallback);
+bool RF_FLR_timestamp_valid(void);
+bool RF_FLR_timestamp_required(void);
+#endif
 size_t  RF_Encode(ufo_t *);
 bool    RF_Transmit(size_t, bool);
 bool    RF_Receive(void);
@@ -209,6 +214,11 @@ extern const rfchip_ops_t sx1262_ops;
 #if defined(SOFTRF_ENABLE_PAW)
 void SX1262_select_protocol(const rf_proto_desc_t *, int8_t);
 bool SX1262_transmit_fits(unsigned long, size_t);
+#if defined(SOFTRF_M1_RADIOLIB)
+extern const rfchip_ops_t m1_sx1262_radiolib_ops;
+void M1RadioLib_select_protocol(const rf_proto_desc_t *, int8_t);
+bool M1RadioLib_transmit_fits(unsigned long, size_t);
+#endif
 #endif
 #endif /* USE_BASICMAC */
 #endif /*EXCLUDE_SX12XX */

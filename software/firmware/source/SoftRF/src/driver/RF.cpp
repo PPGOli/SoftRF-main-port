@@ -77,6 +77,24 @@ static uint32_t multi_second;
 static unsigned long multi_end;
 static bool multi_transmitted;
 static unsigned long multi_next_tx[RF_PROTOCOL_PAW + 1];
+static bool flr_timestamp_valid;
+static uint32_t flr_timestamp;
+
+uint32_t RF_FLR_timestamp(uint32_t fallback)
+{
+  return flr_timestamp_valid ? flr_timestamp : fallback;
+}
+
+bool RF_FLR_timestamp_valid(void)
+{
+  return flr_timestamp_valid;
+}
+
+bool RF_FLR_timestamp_required(void)
+{
+  return hw_info.model == SOFTRF_MODEL_HANDHELD &&
+         settings->mode == SOFTRF_MODE_NORMAL;
+}
 
 static const rf_proto_desc_t *multi_descriptor(uint8_t protocol)
 {
@@ -132,7 +150,12 @@ static void multi_tune(uint8_t protocol, uint32_t second, uint8_t slot)
   uint8_t ogn = protocol == RF_PROTOCOL_OGNTP ||
                 protocol == RF_PROTOCOL_ADSL_860;
   int8_t channel = RF_FreqPlan.getChannel(second, slot, ogn);
-  SX1262_select_protocol(descriptor, channel);
+#if defined(SOFTRF_M1_RADIOLIB)
+  if (rf_chip == &m1_sx1262_radiolib_ops)
+    M1RadioLib_select_protocol(descriptor, channel);
+  else
+#endif
+    SX1262_select_protocol(descriptor, channel);
 }
 
 static void multi_update(uint32_t second, unsigned long reference)
@@ -145,17 +168,14 @@ static void multi_update(uint32_t second, unsigned long reference)
                                           time.second, time.slot,
                                           settings->flr_adsl != 0);
   unsigned long base = current - phase;
-  if (phase < 380) base -= 1000;
+  if (time.second != second) base -= 1000;
 
   if (!multi_scheduled || time.second != multi_second || time.slot != multi_slot) {
     multi_second = time.second;
     multi_slot = time.slot;
     multi_end = base + time.end - 10;
     multi_transmitted = false;
-    unsigned long start = base + time.start + 25;
-    if (selection.transmit == RF_PROTOCOL_ADSL_860 && time.slot == 0) {
-      start = base + 455;
-    }
+    unsigned long start = base + MultiRF_tx_start(time, selection.transmit);
     TxTimeMarker = start + SoC->random(0, 150);
   }
   multi_rx_protocol = selection.receive;
@@ -223,7 +243,18 @@ byte RF_setup(void)
 #if !defined(EXCLUDE_SX1276)
       SX12XX_LL = &sx127x_ll_ops;
 #endif
-    } else if (sx1262_ops.probe()) {
+    }
+#if defined(SOFTRF_M1_RADIOLIB)
+    else if (nRF52_is_m1()) {
+      if (m1_sx1262_radiolib_ops.probe())
+        rf_chip = &m1_sx1262_radiolib_ops;
+      else {
+        Serial.println(F("ERROR: M1 RadioLib SX1262 probe failed"));
+        return RF_IC_NONE;
+      }
+    }
+#endif
+    else if (sx1262_ops.probe()) {
       rf_chip = &sx1262_ops;
       SX12XX_LL = &sx126x_ll_ops;
 #endif /* USE_BASICMAC */
@@ -299,6 +330,14 @@ byte RF_setup(void)
 
   if (rf_chip) {
 #if defined(SOFTRF_ENABLE_PAW)
+#if defined(SOFTRF_M1_RADIOLIB)
+    if (rf_chip == &m1_sx1262_radiolib_ops &&
+        !MultiRF_supported(settings->rf_protocol)) {
+      Serial.println(F("ERROR: unsupported M1 RadioLib protocol"));
+      rf_chip = NULL;
+      return RF_IC_NONE;
+    }
+#endif
     if ((settings->rf_protocol == RF_PROTOCOL_PAW ||
          settings->alt_rf_protocol == RF_PROTOCOL_PAW) &&
         (rf_chip->type != RF_IC_SX1262 ||
@@ -324,6 +363,12 @@ byte RF_setup(void)
     multi_tx_protocol = settings->rf_protocol;
 #endif
     rf_chip->setup();
+#if defined(SOFTRF_M1_RADIOLIB)
+    if (rf_chip == &m1_sx1262_radiolib_ops) {
+      multi_set_codecs(settings->rf_protocol, settings->rf_protocol);
+      M1RadioLib_select_protocol(multi_descriptor(settings->rf_protocol), -1);
+    }
+#endif
     RF_last_rx_protocol = settings->rf_protocol;
 
     const rf_proto_desc_t *p;
@@ -383,6 +428,10 @@ void RF_SetChannel(void)
   time_t        Time;
   unsigned long pps_btime_ms, ref_time_ms;
 
+#if defined(SOFTRF_ENABLE_PAW)
+  flr_timestamp_valid = false;
+#endif
+
   switch (settings->mode)
   {
   case SOFTRF_MODE_TXRX_TEST:
@@ -432,10 +481,32 @@ void RF_SetChannel(void)
     tm.Second = gnss.time.second();
 
     Time = makeTime(tm) + (gnss.time.age() + time_corr) / 1000;
+#if defined(SOFTRF_ENABLE_PAW)
+    if (hw_info.model == SOFTRF_MODEL_HANDHELD &&
+        gnss.time.isValid() && gnss.date.isValid() &&
+        gnss.time.age() < NMEA_EXP_TIME && gnss.date.age() < NMEA_EXP_TIME) {
+      flr_timestamp = MultiRF_flr_time((uint32_t) Time,
+                                       (ms_since_boot - ref_time_ms) % 1000);
+      flr_timestamp_valid = true;
+    }
+#endif
     break;
   }
 
 #if defined(SOFTRF_ENABLE_PAW)
+  static int8_t flr_clock_state = -1;
+  if (RF_FLR_timestamp_required() &&
+      (RF_protocol_enabled(RF_PROTOCOL_LEGACY) || settings->flr_adsl)) {
+    int8_t state = flr_timestamp_valid ? 1 : 0;
+    if (state != flr_clock_state) {
+      Serial.println(state ? F("FLR: GNSS time available") :
+                             F("WARNING: FLR disabled until GNSS time is valid"));
+      flr_clock_state = state;
+    }
+  } else {
+    flr_clock_state = -1;
+  }
+
   if (multi_enabled && settings->mode == SOFTRF_MODE_NORMAL &&
       gnss.time.isValid() && gnss.date.isValid() &&
       gnss.time.age() < NMEA_EXP_TIME && gnss.date.age() < NMEA_EXP_TIME) {
@@ -448,8 +519,13 @@ void RF_SetChannel(void)
     RF_FreqPlan.setPlan(settings->band, settings->rf_protocol);
     uint8_t ogn = settings->rf_protocol == RF_PROTOCOL_OGNTP ||
                   settings->rf_protocol == RF_PROTOCOL_ADSL_860;
-    SX1262_select_protocol(multi_descriptor(settings->rf_protocol),
-                           RF_FreqPlan.getChannel(Time, 0, ogn));
+    int8_t channel = RF_FreqPlan.getChannel(Time, 0, ogn);
+#if defined(SOFTRF_M1_RADIOLIB)
+    if (rf_chip == &m1_sx1262_radiolib_ops)
+      M1RadioLib_select_protocol(multi_descriptor(settings->rf_protocol), channel);
+    else
+#endif
+      SX1262_select_protocol(multi_descriptor(settings->rf_protocol), channel);
     TxTimeMarker = millis();
   }
 #endif
@@ -555,6 +631,9 @@ size_t RF_Encode(ufo_t *fop)
 bool RF_Transmit(size_t size, bool wait)
 {
   RF_last_tx_succeeded = false;
+#if defined(ARDUINO_ARCH_NRF52)
+  if (nRF52_m1_tx_inhibited()) return false;
+#endif
   if (rf_chip && (size > 0)) {
 #if defined(SOFTRF_ENABLE_PAW)
     if (multi_scheduled &&
@@ -580,14 +659,28 @@ bool RF_Transmit(size_t size, bool wait)
 #if defined(SOFTRF_ENABLE_PAW)
         if (multi_scheduled) {
           multi_tune(multi_tx_protocol, multi_second, multi_slot);
-          if (!SX1262_transmit_fits(multi_end, RF_tx_size)) {
+          bool fits;
+#if defined(SOFTRF_M1_RADIOLIB)
+          if (rf_chip == &m1_sx1262_radiolib_ops)
+            fits = M1RadioLib_transmit_fits(multi_end, RF_tx_size);
+          else
+#endif
+            fits = SX1262_transmit_fits(multi_end, RF_tx_size);
+          if (!fits) {
             multi_tune(multi_rx_protocol, multi_second, multi_slot);
             RF_tx_size = 0;
             return false;
           }
         }
 #endif
-        if (rf_chip->transmit()) {
+#if defined(ARDUINO_ARCH_NRF52)
+        bool tx_allowed = nRF52_m1_tx_begin();
+        bool transmitted = tx_allowed && rf_chip->transmit();
+        if (tx_allowed) nRF52_m1_tx_end();
+#else
+        bool transmitted = rf_chip->transmit();
+#endif
+        if (transmitted) {
           RF_last_tx_succeeded = true;
           if (settings->nmea_p) {
             StdOut.print(F("$PSRFO,"));

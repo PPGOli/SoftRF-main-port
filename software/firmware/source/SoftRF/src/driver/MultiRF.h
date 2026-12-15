@@ -29,16 +29,28 @@ struct MultiRFTime {
 
 static inline MultiRFTime MultiRF_time(uint32_t second, uint16_t phase)
 {
-  if (phase < 380) {
-    MultiRFTime result = {second - 1, 800, 1380, 1};
+  // SoftRF-MB uses a PPS reference shifted by 25 ms.
+  if (phase < 405) {
+    MultiRFTime result = {second - 1, 825, 1405, 1};
     return result;
   }
-  if (phase < 800) {
-    MultiRFTime result = {second, 380, 800, 0};
+  if (phase < 825) {
+    MultiRFTime result = {second, 405, 825, 0};
     return result;
   }
-  MultiRFTime result = {second, 800, 1380, 1};
+  MultiRFTime result = {second, 825, 1405, 1};
   return result;
+}
+
+static inline uint32_t MultiRF_flr_time(uint32_t second, uint16_t phase)
+{
+  return MultiRF_time(second, phase).second;
+}
+
+static inline uint16_t MultiRF_tx_start(const MultiRFTime &time, uint8_t protocol)
+{
+  if (!time.slot && protocol == RF_PROTOCOL_ADSL_860) return time.start + 75;
+  return time.start + (time.slot ? 5 : 25);
 }
 
 static inline bool MultiRF_supported(uint8_t protocol)
@@ -115,7 +127,8 @@ static inline MultiRFSlot MultiRF_select(uint8_t primary, uint8_t alternate,
       }
     } else {
       result.receive = fanet && fourth_second ?
-                       (flr_adsl ? RF_PROTOCOL_FLR_ADSL : RF_PROTOCOL_LEGACY) :
+                       static_cast<uint8_t>(flr_adsl ? RF_PROTOCOL_FLR_ADSL :
+                                                       RF_PROTOCOL_LEGACY) :
                        slow;
       result.transmit = slow;
     }

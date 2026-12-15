@@ -17,6 +17,12 @@
  */
 
 #include "TrafficHelper.h"
+#include "TrafficMath.h"
+#if defined(ARDUINO_ARCH_NRF52)
+#include "platform/M1LatestProjection.h"
+#include "platform/M1LatestRuntime.h"
+#include "platform/M1Traffic.h"
+#endif
 #include "driver/EEPROM.h"
 #include "driver/RF.h"
 #include "driver/GNSS.h"
@@ -35,6 +41,17 @@ ufo_t fo, Container[MAX_TRACKING_OBJECTS], EmptyFO;
 traffic_by_dist_t traffic_by_dist[MAX_TRACKING_OBJECTS];
 
 static int8_t (*Alarm_Level)(ufo_t *, ufo_t *);
+
+#if defined(ARDUINO_ARCH_NRF52)
+static bool m1_collision_notification_pending;
+
+static void M1Latest_queue_notification(ufo_t *target)
+{
+  if (M1Latest_take_notification(&target->m1_latest_alert)) {
+    m1_collision_notification_pending = true;
+  }
+}
+#endif
 
 /*
  * No any alarms issued by the firmware.
@@ -93,7 +110,8 @@ static int8_t Alarm_Vector(ufo_t *this_aircraft, ufo_t *fop)
                                                 450.0 - V_rel_direction);
 
     /* +- 10 degrees tolerance for collision course */
-    if (V_rel_magnitude > 0.1 && fabs(V_rel_direction - fop->bearing) < 10.0) {
+    if (V_rel_magnitude > 0.1 &&
+        Traffic_angle_difference(V_rel_direction, fop->bearing) < 10.0f) {
 
       /* time is seconds prior to impact */
       float t = fop->distance / V_rel_magnitude;
@@ -116,12 +134,28 @@ static int8_t Alarm_Vector(ufo_t *this_aircraft, ufo_t *fop)
  */
 static int8_t Alarm_Legacy(ufo_t *this_aircraft, ufo_t *fop)
 {
+#if defined(ARDUINO_ARCH_NRF52)
+  if (nRF52_is_m1()) {
+    WindOwnshipProjection own_projection = {};
+    M1LatestFallbackResult result = {0, false};
+    M1LatestStatus status = Wind_ownship_projection(&own_projection) ?
+        M1Latest_evaluate(*this_aircraft, *fop, &own_projection,
+                          Wind_m1_airborne(),
+                          Wind_should_suppress_paraglider_alarm(),
+                          (uint32_t)now(), millis(),
+                          AIRCRAFT_TYPE_PARAGLIDER, AIRCRAFT_TYPE_GLIDER,
+                          AIRCRAFT_TYPE_TOWPLANE, &result) :
+        M1_LATEST_STALE;
+    if (status == M1_LATEST_INVALID)
+      Serial.println(F("M1: invalid collision input"));
 
-  int8_t rval = ALARM_LEVEL_NONE;
-
-  /* TBD */
-
-  return rval;
+    return M1Latest_track_alarm(&fop->m1_latest_alert, status, result);
+  }
+#else
+  (void)this_aircraft;
+  (void)fop;
+#endif
+  return ALARM_LEVEL_NONE;
 }
 
 static int8_t Alarm_Paraglider(ufo_t *this_aircraft, ufo_t *fop)
@@ -141,6 +175,43 @@ static int8_t Alarm_Paraglider(ufo_t *this_aircraft, ufo_t *fop)
 
 void Traffic_Update(ufo_t *fop)
 {
+#if defined(ARDUINO_ARCH_NRF52)
+  if (fop->protocol != RF_PROTOCOL_LEGACY) {
+    fop->m1_v7_motion = false;
+    fop->m1_v7_turnrate = 0;
+    fop->m1_v7_sample_ms = 0;
+    fop->m1_v7_circling = 0;
+    fop->m1_v7_airborne = false;
+    fop->m1_v7_relayed = false;
+  }
+  if (fop->protocol != RF_PROTOCOL_LEGACY &&
+      fop->protocol != RF_PROTOCOL_ADSL_860 &&
+      fop->protocol != RF_PROTOCOL_PAW &&
+      fop->protocol != RF_PROTOCOL_OGNTP &&
+      fop->protocol != RF_PROTOCOL_FANET &&
+      fop->protocol != RF_PROTOCOL_ADSB_UAT) {
+    fop->m1_target_airborne_known = false;
+    fop->m1_target_airborne = false;
+    fop->m1_target_relayed = false;
+  }
+  if (fop->protocol != RF_PROTOCOL_ADSB_UAT) {
+    fop->m1_target_tisb_known = false;
+    fop->m1_target_tisb = false;
+  }
+  if (fop == &fo) {
+    if (nRF52_is_m1() && settings->alarm == TRAFFIC_ALARM_LEGACY) {
+      float wind_north, wind_east;
+      Wind_components(&wind_north, &wind_east);
+      if (!M1LatestTracker_prepare(fop, Container, MAX_TRACKING_OBJECTS,
+                                  now(), ENTRY_EXPIRATION_TIME, millis(),
+                                  wind_north, wind_east))
+        Serial.println(F("M1: invalid traffic projection"));
+    } else {
+      fop->m1_latest_history = {};
+      fop->m1_latest_alert = {};
+    }
+  }
+#endif
   fop->distance = gnss.distanceBetween( ThisAircraft.latitude,
                                         ThisAircraft.longitude,
                                         fop->latitude,
@@ -158,11 +229,25 @@ void Traffic_Update(ufo_t *fop)
 
 bool Traffic_Add(ufo_t *fop)
 {
+#if defined(ARDUINO_ARCH_NRF52)
+  if (nRF52_is_m1() && M1Traffic_ignored(m1_ignore_id, fop->addr, fop->protocol))
+    return false;
+#endif
   int i;
 
   for (i=0; i < MAX_TRACKING_OBJECTS; i++) {
     if (Container[i].addr == fo.addr) {
+#if defined(ARDUINO_ARCH_NRF52)
+      if (nRF52_is_m1() && settings->alarm == TRAFFIC_ALARM_LEGACY &&
+          !M1Traffic_accept_update(Container[i], fo, (uint32_t)now(),
+                                   ENTRY_EXPIRATION_TIME))
+        return false;
+#endif
       Container[i] = fo;
+#if defined(ARDUINO_ARCH_NRF52)
+      if (nRF52_is_m1() && settings->alarm == TRAFFIC_ALARM_LEGACY)
+        M1Latest_queue_notification(&Container[i]);
+#endif
       return true;
     }
   }
@@ -173,6 +258,10 @@ bool Traffic_Add(ufo_t *fop)
   for (i=0; i < MAX_TRACKING_OBJECTS; i++) {
     if (now() - Container[i].timestamp > ENTRY_EXPIRATION_TIME) {
       Container[i] = fo;
+#if defined(ARDUINO_ARCH_NRF52)
+      if (nRF52_is_m1() && settings->alarm == TRAFFIC_ALARM_LEGACY)
+        M1Latest_queue_notification(&Container[i]);
+#endif
       return true;
     }
 #if !defined(EXCLUDE_TRAFFIC_FILTER_EXTENSION)
@@ -186,14 +275,32 @@ bool Traffic_Add(ufo_t *fop)
   }
 
 #if !defined(EXCLUDE_TRAFFIC_FILTER_EXTENSION)
+#if defined(ARDUINO_ARCH_NRF52)
+  if (nRF52_is_m1() && m1_follow_id) {
+    int slot = M1Traffic_follow_slot(Container, MAX_TRACKING_OBJECTS, fo, m1_follow_id);
+    if (slot < 0) return false;
+    Container[slot] = fo;
+    if (settings->alarm == TRAFFIC_ALARM_LEGACY)
+      M1Latest_queue_notification(&Container[slot]);
+    return true;
+  }
+#endif
   if (fo.alarm_level > Container[min_level_ndx].alarm_level) {
     Container[min_level_ndx] = fo;
+#if defined(ARDUINO_ARCH_NRF52)
+    if (nRF52_is_m1() && settings->alarm == TRAFFIC_ALARM_LEGACY)
+      M1Latest_queue_notification(&Container[min_level_ndx]);
+#endif
     return true;
   }
 
   if (fo.distance    <  Container[max_dist_ndx].distance &&
       fo.alarm_level >= Container[max_dist_ndx].alarm_level) {
     Container[max_dist_ndx] = fo;
+#if defined(ARDUINO_ARCH_NRF52)
+    if (nRF52_is_m1() && settings->alarm == TRAFFIC_ALARM_LEGACY)
+      M1Latest_queue_notification(&Container[max_dist_ndx]);
+#endif
     return true;
   }
 #endif /* EXCLUDE_TRAFFIC_FILTER_EXTENSION */
@@ -447,6 +554,9 @@ void ParseData()
 
 void Traffic_setup()
 {
+#if defined(ARDUINO_ARCH_NRF52)
+  m1_collision_notification_pending = false;
+#endif
   switch (settings->alarm)
   {
   case TRAFFIC_ALARM_NONE:
@@ -481,6 +591,10 @@ void Traffic_loop()
           (ThisAircraft.timestamp - Container[i].timestamp) <= ENTRY_EXPIRATION_TIME) {
         if ((ThisAircraft.timestamp - Container[i].timestamp) >= TRAFFIC_VECTOR_UPDATE_INTERVAL) {
           Traffic_Update(&Container[i]);
+#if defined(ARDUINO_ARCH_NRF52)
+          if (nRF52_is_m1() && settings->alarm == TRAFFIC_ALARM_LEGACY)
+            M1Latest_queue_notification(&Container[i]);
+#endif
         }
       } else {
         Container[i] = EmptyFO;
@@ -491,6 +605,12 @@ void Traffic_loop()
   }
 
   if (isTimeToAlert()) {
+#if defined(ARDUINO_ARCH_NRF52)
+    if (nRF52_is_m1() && settings->alarm == TRAFFIC_ALARM_LEGACY) {
+      if (m1_collision_notification_pending && Sound_Notify())
+        m1_collision_notification_pending = false;
+    } else
+#endif
     Traffic_Alert();
     Traffic_Alert_TimeMarker = millis();
   }

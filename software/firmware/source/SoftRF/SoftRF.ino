@@ -183,6 +183,12 @@ void setup()
   SoC->Button_setup();
 
   ThisAircraft.addr = SoC->getChipId() & 0x00FFFFFF;
+#if defined(ARDUINO_ARCH_NRF52)
+  if (nRF52_is_m1()) {
+    ThisAircraft.addr = M1Identity_initial(m1_identity, ThisAircraft.addr,
+                                           settings->stealth);
+  }
+#endif
 
   hw_info.rf = RF_setup();
 
@@ -397,6 +403,11 @@ void normal()
 
   ThisAircraft.timestamp = now();
   if (isValidFix()) {
+#if defined(ARDUINO_ARCH_NRF52)
+    if (nRF52_is_m1() && ThisAircraft.addr == 0) {
+      ThisAircraft.addr = M1Identity_random(m1_identity.method, millis());
+    }
+#endif
     ThisAircraft.latitude  = gnss.location.lat();
     ThisAircraft.longitude = gnss.location.lng();
     ThisAircraft.altitude  = gnss.altitude.meters();

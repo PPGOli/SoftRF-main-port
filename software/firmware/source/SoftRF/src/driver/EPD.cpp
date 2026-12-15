@@ -25,7 +25,12 @@
 #include "RF.h"
 #include "Baro.h"
 #include "../TrafficHelper.h"
+#include "../protocol/data/NMEA.h"
 #include "../system/Time.h"
+#if defined(ARDUINO_ARCH_NRF52)
+#include "../platform/M1PageRefresh.h"
+#include "../platform/M1SettingsEditor.h"
+#endif
 
 #include <Fonts/FreeMonoBold24pt7b.h>
 #include <Fonts/FreeMonoBold18pt7b.h>
@@ -58,6 +63,19 @@ static unsigned long EPD_anti_ghosting_timer = 0;
 static uint8_t anti_ghosting_minutes = 0;
 
 static int EPD_view_mode = 0;
+static bool EPD_m1_blanked = false;
+#if defined(ARDUINO_ARCH_NRF52)
+static M1PageRefresh EPD_m1_page_refresh;
+static M1SettingsEditor EPD_m1_editor;
+enum M1EditorMessage {
+  M1_EDITOR_MESSAGE_NONE, M1_EDITOR_MESSAGE_UNAVAILABLE,
+  M1_EDITOR_MESSAGE_INVALID, M1_EDITOR_MESSAGE_USB,
+  M1_EDITOR_MESSAGE_ERROR, M1_EDITOR_MESSAGE_SAVED
+};
+static M1EditorMessage EPD_m1_editor_message = M1_EDITOR_MESSAGE_NONE;
+static bool EPD_m1_editing = false;
+static bool EPD_m1_editor_dirty = false;
+#endif
 bool EPD_vmode_updated = true;
 uint16_t EPD_pages_mask = (1 << VIEW_MODE_STATUS) |
                           (1 << VIEW_MODE_RADAR ) |
@@ -200,23 +218,40 @@ bool EPD_setup(bool splash_screen)
   }
 
   char buf[32];
-  snprintf(buf, sizeof(buf), "HW: %s SW: %s",
-                Hardware_Revision, SOFTRF_FIRMWARE_VERSION);
-
-  display->setFont(&Org_01);
-  display->getTextBounds(buf, 0, 0, &tbx4, &tby4, &tbw4, &tbh4);
-  x = (display->width() - tbw4) / 2;
-  y = display->height() - tbh4;
+  if (hw_info.model == SOFTRF_MODEL_HANDHELD && dt == DISPLAY_EPD_1_54) {
+    display->setFont(&FreeMonoBold9pt7b);
+    snprintf(buf, sizeof(buf), "HW: %s", Hardware_Revision);
+    display->getTextBounds(buf, 0, 0, &tbx4, &tby4, &tbw4, &tbh4);
+    display->setCursor(tbw4 < display->width() ? (display->width() - tbw4) / 2 : 0,
+                       display->height() - 30);
+    display->print(buf);
+    snprintf(buf, sizeof(buf), "SW: %s", SOFTRF_FIRMWARE_VERSION);
+    display->getTextBounds(buf, 0, 0, &tbx4, &tby4, &tbw4, &tbh4);
+    if (tbw4 > display->width()) {
+      display->setFont(&Org_01);
+      display->getTextBounds(buf, 0, 0, &tbx4, &tby4, &tbw4, &tbh4);
+    }
+    display->setCursor(tbw4 < display->width() ? (display->width() - tbw4) / 2 : 0,
+                       display->height() - 8);
+    display->print(buf);
+  } else {
+    snprintf(buf, sizeof(buf), "HW: %s SW: %s",
+                  Hardware_Revision, SOFTRF_FIRMWARE_VERSION);
+    display->setFont(&Org_01);
+    display->getTextBounds(buf, 0, 0, &tbx4, &tby4, &tbw4, &tbh4);
+    x = (display->width() - tbw4) / 2;
+    y = display->height() - tbh4;
 #if defined(EPD_ASPECT_RATIO_2C1)
-  if ((display->epd2.panel    == GxEPD2::DEPG0213BN   ||
-       display->epd2.panel    == GxEPD2::GDEM0213B74) &&
-       display->height()      == 128                  &&
-       display->getRotation() == ROTATE_270) {
-    y -= 6;
-  }
+    if ((display->epd2.panel    == GxEPD2::DEPG0213BN   ||
+         display->epd2.panel    == GxEPD2::GDEM0213B74) &&
+         display->height()      == 128                  &&
+         display->getRotation() == ROTATE_270) {
+      y -= 6;
+    }
 #endif /* EPD_ASPECT_RATIO_2C1 */
-  display->setCursor(x, y);
-  display->print(buf);
+    display->setCursor(x, y);
+    display->print(buf);
+  }
 
 #endif /* EPD_ASPECT_RATIO_1C1 || EPD_ASPECT_RATIO_2C1 */
 
@@ -233,10 +268,16 @@ bool EPD_setup(bool splash_screen)
   EPD_baro_setup();
   EPD_time_setup();
   EPD_imu_setup();
-  EPD_wind_setup();
+  EPD_wind_setup(dt);
+#if defined(ARDUINO_ARCH_NRF52)
+  if (hw_info.model == SOFTRF_MODEL_HANDHELD &&
+      dt == DISPLAY_EPD_1_54) {
+    EPD_pages_mask |= (1 << VIEW_MODE_CONF);
+  }
+#endif
 
   EPD_view_mode = ui->vmode;
-  if (EPD_pages_mask & (1 << EPD_view_mode) == 0) {
+  if ((EPD_pages_mask & (1 << EPD_view_mode)) == 0) {
     for (int i=0; i < VIEW_MODES_COUNT; i++) {
       int next_view_mode = (EPD_view_mode + i) % VIEW_MODES_COUNT;
       if ((next_view_mode != EPD_view_mode) &&
@@ -538,34 +579,223 @@ void EPD_info2(int acfts, char *reg, char *mam, char *cn)
   }
 }
 
+#if defined(ARDUINO_ARCH_NRF52)
+static const char *EPD_m1_protocol_name(uint8_t protocol)
+{
+  switch (protocol) {
+    case RF_PROTOCOL_LEGACY:   return "FLR";
+    case RF_PROTOCOL_OGNTP:    return "OGN";
+    case RF_PROTOCOL_FANET:    return "FAN";
+#if defined(SOFTRF_ENABLE_PAW)
+    case RF_PROTOCOL_ADSL_860: return "ADSL";
+    case RF_PROTOCOL_PAW:      return "PAW";
+    case RF_MULTI_DISABLED:    return "---";
+#endif
+    default:                   return "?";
+  }
+}
+
+extern const char *EPD_Aircraft_Type[];
+
+static const char *EPD_m1_region_name(uint8_t band)
+{
+  switch (band) {
+    case RF_BAND_EU: return "EU";
+    case RF_BAND_US: return "US";
+    case RF_BAND_AU: return "AU";
+    case RF_BAND_NZ: return "NZ";
+    case RF_BAND_RU: return "RU";
+    case RF_BAND_CN: return "CN";
+    case RF_BAND_UK: return "UK";
+    case RF_BAND_IN: return "IN";
+    case RF_BAND_IL: return "IL";
+    case RF_BAND_KR: return "KR";
+    default: return "?";
+  }
+}
+
+static const char *EPD_m1_alarm_name(uint8_t alarm)
+{
+  switch (alarm) {
+    case TRAFFIC_ALARM_NONE: return "OFF";
+    case TRAFFIC_ALARM_DISTANCE: return "DIST";
+    case TRAFFIC_ALARM_VECTOR: return "VECTOR";
+    case TRAFFIC_ALARM_LEGACY: return "FLR";
+    case TRAFFIC_ALARM_PG_HILL: return "PG+";
+    case TRAFFIC_ALARM_PG_NONE: return "PG-";
+    default: return "?";
+  }
+}
+
+static void EPD_m1_config_loop()
+{
+  if (!isTimeToEPD()) return;
+#if defined(USE_EPD_TASK)
+  if (EPD_update_in_progress != EPD_UPDATE_NONE) return;
+#endif
+  if (EPD_m1_editing) {
+    if (!EPD_m1_editor_dirty) return;
+    char line[24];
+    display->fillScreen(GxEPD_WHITE);
+    display->setFont(&FreeMonoBold9pt7b);
+    display->setCursor(5, 18); display->print("EDIT SETTINGS");
+    if (EPD_m1_editor_message != M1_EDITOR_MESSAGE_NONE) {
+      const char *message = EPD_m1_editor_message == M1_EDITOR_MESSAGE_UNAVAILABLE ?
+                            "NOT AVAILABLE" :
+                            EPD_m1_editor_message == M1_EDITOR_MESSAGE_INVALID ?
+                            "INVALID COMBO" :
+                            EPD_m1_editor_message == M1_EDITOR_MESSAGE_USB ?
+                            "UNPLUG USB" :
+                            EPD_m1_editor_message == M1_EDITOR_MESSAGE_ERROR ?
+                            "SAVE ERROR" : "SAVED";
+      display->setCursor(5, 60); display->print(message);
+      display->setCursor(5, 100);
+      display->print(EPD_m1_editor_message == M1_EDITOR_MESSAGE_ERROR ||
+                     EPD_m1_editor_message == M1_EDITOR_MESSAGE_SAVED ?
+                     "MODE: REBOOT" : "MODE: RETURN");
+    } else {
+      const char *titles[] = {
+        "ACTION", "AIRCRAFT", "PROTOCOL", "ALT PROTOCOL", "REGION",
+        "ALARM", "UNITS", "ORIENTATION", "ID METHOD",
+        "ID DIGIT 1", "ID DIGIT 2", "ID DIGIT 3", "ID DIGIT 4",
+        "ID DIGIT 5", "ID DIGIT 6"
+      };
+      display->setCursor(5, 53); display->print(titles[EPD_m1_editor.page]);
+      if (EPD_m1_editor.page >= M1_EDIT_ID_1 &&
+          EPD_m1_editor.page <= M1_EDIT_ID_6) {
+        snprintf(line, sizeof(line), "%06lX  DIGIT %X",
+                 (unsigned long)EPD_m1_editor.edited.identity.aircraft_id,
+                 M1Editor_value(EPD_m1_editor));
+      } else {
+        const char *label = M1Editor_label(EPD_m1_editor);
+        if (strcmp(label, "?") == 0)
+          snprintf(line, sizeof(line), "VALUE %u", M1Editor_value(EPD_m1_editor));
+        else
+          snprintf(line, sizeof(line), "%s", label);
+      }
+      display->setCursor(5, 83); display->print(line);
+      display->setCursor(5, 141); display->print("MODE: NEXT");
+      display->setCursor(5, 168); display->print("OTHER: CHANGE");
+    }
+#if defined(USE_EPD_TASK)
+    EPD_update_in_progress = EPD_UPDATE_FAST;
+#else
+    display->display(true);
+#endif
+    EPD_m1_editor_dirty = false;
+    EPDTimeMarker = millis();
+    return;
+  }
+  if (m1_settings_status.error == M1_SETTINGS_ERROR_STORAGE &&
+      m1_settings_status.tx_inhibited) {
+    display->fillScreen(GxEPD_WHITE);
+    display->setFont(&FreeMonoBold9pt7b);
+    display->setCursor(5, 25); display->print("STORAGE ERROR");
+    display->setCursor(5, 60); display->print("TX DISABLED");
+    display->setCursor(5, 95); display->print("CHECK STORAGE");
+    display->setCursor(5, 130); display->print("AND M1EDIT FILES");
+#if defined(USE_EPD_TASK)
+    EPD_update_in_progress = EPD_UPDATE_FAST;
+#else
+    display->display(true);
+#endif
+    EPDTimeMarker = millis();
+    return;
+  }
+  char line[24];
+  display->fillScreen(GxEPD_WHITE);
+  display->setFont(&FreeMonoBold9pt7b);
+  display->setCursor(5, 16);
+  display->print("CONFIG 2X MODE");
+  snprintf(line, sizeof(line), "ACFT %s",
+           settings->aircraft_type <= AIRCRAFT_TYPE_STATIC ?
+           EPD_Aircraft_Type[settings->aircraft_type] : "?");
+  display->setCursor(5, 39); display->print(line);
+  snprintf(line, sizeof(line), "%s TX %s", EPD_m1_region_name(settings->band),
+           settings->txpower == RF_TX_POWER_OFF ? "OFF" :
+           settings->txpower == RF_TX_POWER_LOW ? "LOW" :
+           settings->txpower == RF_TX_POWER_FULL ? "FULL" : "?");
+  display->setCursor(5, 62); display->print(line);
+  snprintf(line, sizeof(line), "P:%s A:%s",
+           EPD_m1_protocol_name(settings->rf_protocol),
+           EPD_m1_protocol_name(settings->alt_rf_protocol));
+  display->setCursor(5, 85); display->print(line);
+  snprintf(line, sizeof(line), "ID %06lX", (unsigned long)(ThisAircraft.addr & 0xFFFFFF));
+  display->setCursor(5, 108); display->print(line);
+  snprintf(line, sizeof(line), "ALARM %s", EPD_m1_alarm_name(settings->alarm));
+  display->setCursor(5, 131); display->print(line);
+  snprintf(line, sizeof(line), "NMEA %s %c%c%c%c",
+           settings->nmea_out == NMEA_BLUETOOTH ? "BT" :
+           settings->nmea_out == NMEA_USB ? "USB" :
+           settings->nmea_out == NMEA_OFF ? "OFF" : "?",
+           settings->nmea_g ? 'G' : '-', settings->nmea_p ? 'P' : '-',
+           settings->nmea_l ? 'L' : '-', settings->nmea_s ? 'S' : '-');
+  display->setCursor(5, 154); display->print(line);
+  if (m1_nmea_out2 != NMEA_OFF &&
+      !M1NMEA_secondary_destination(m1_nmea_out2, settings->nmea_out,
+                                    settings->gdl90, settings->d1090)) {
+    snprintf(line, sizeof(line), "NMEA2 CONFLICT");
+  } else {
+    snprintf(line, sizeof(line), "NMEA2 %s %c-%c%c",
+             m1_nmea_out2 == NMEA_BLUETOOTH ? "BT" :
+             m1_nmea_out2 == NMEA_USB ? "USB" :
+             m1_nmea_out2 == NMEA_OFF ? "OFF" : "?",
+             m1_nmea2.gnss ? 'G' : '-', m1_nmea2.traffic ? 'L' : '-',
+             m1_nmea2.sensor ? 'S' : '-');
+  }
+  display->setCursor(5, 177); display->print(line);
+#if defined(USE_EPD_TASK)
+  EPD_update_in_progress = EPD_UPDATE_FAST;
+#else
+  display->display(true);
+#endif
+  EPDTimeMarker = millis();
+}
+#endif
+
 void EPD_loop()
 {
+  if (EPD_m1_blanked) return;
+
   switch (hw_info.display)
   {
   case DISPLAY_EPD_1_54:
   case DISPLAY_EPD_2_13:
 
     if (EPD_vmode_updated) {
+#if defined(ARDUINO_ARCH_NRF52)
+      const bool m1_page_refresh = nRF52_is_m1();
+#else
+      const bool m1_page_refresh = false;
+#endif
 #if defined(USE_EPD_TASK)
       if (EPD_update_in_progress == EPD_UPDATE_NONE) {
 //      while (!SoC->Display_lock()) { delay(10); }
 #else
       {
 #endif
-        display->fillScreen(GxEPD_BLACK /* GxEPD_WHITE */);
+        display->fillScreen(m1_page_refresh ? GxEPD_WHITE : GxEPD_BLACK);
 
 #if defined(USE_EPD_TASK)
-        EPD_update_in_progress = EPD_UPDATE_FAST /* EPD_UPDATE_SLOW */;
+        EPD_update_in_progress = EPD_UPDATE_FAST;
         while (EPD_update_in_progress != EPD_UPDATE_NONE) { delay(100); }
 //      SoC->Display_unlock();
 #else
-//        display->display(false);
         display->display(true);
 #endif
+        if (m1_page_refresh) {
+          EPDTimeMarker = millis() - 1001UL;
+#if defined(ARDUINO_ARCH_NRF52)
+          EPD_m1_page_refresh.cleared(millis());
+#endif
+        }
         EPD_vmode_updated = false;
       }
 
     } else {
+#if defined(ARDUINO_ARCH_NRF52)
+      if (EPD_m1_page_refresh.waiting(millis())) break;
+#endif
       switch (EPD_view_mode)
       {
       case VIEW_MODE_RADAR:
@@ -586,6 +816,11 @@ void EPD_loop()
       case VIEW_MODE_WIND:
         EPD_wind_loop();
         break;
+#if defined(ARDUINO_ARCH_NRF52)
+      case VIEW_MODE_CONF:
+        EPD_m1_config_loop();
+        break;
+#endif
       case VIEW_MODE_STATUS:
       default:
         EPD_status_loop();
@@ -600,7 +835,12 @@ void EPD_loop()
       if (anti_ghosting_minutes > 0                                                &&
           (millis() - EPD_anti_ghosting_timer) > (anti_ghosting_minutes * 60000UL) &&
           auto_ag_condition) {
-        EPD_vmode_updated = true;
+#if defined(USE_EPD_TASK)
+        if (EPD_update_in_progress != EPD_UPDATE_NONE) break;
+        EPD_update_in_progress = EPD_UPDATE_SLOW;
+#else
+        display->display(false);
+#endif
         EPD_anti_ghosting_timer = millis();
       }
     }
@@ -786,6 +1026,172 @@ void EPD_Mode()
     }
   }
 }
+
+void EPD_ModePrev()
+{
+  if (hw_info.display == DISPLAY_EPD_1_54 ||
+      hw_info.display == DISPLAY_EPD_2_13) {
+    for (int i = 1; i < VIEW_MODES_COUNT; i++) {
+      int previous = (EPD_view_mode - i + VIEW_MODES_COUNT) % VIEW_MODES_COUNT;
+      if (EPD_pages_mask & (1 << previous)) {
+        EPD_view_mode = previous;
+        EPD_vmode_updated = true;
+        break;
+      }
+    }
+  }
+}
+
+#if defined(ARDUINO_ARCH_NRF52)
+static bool EPD_M1_Wake()
+{
+  if (!EPD_m1_blanked) return false;
+  EPD_m1_blanked = false;
+  EPD_vmode_updated = true;
+  return true;
+}
+
+static void EPD_M1_Step(bool forward)
+{
+  static const uint8_t order[] = {
+    VIEW_MODE_STATUS, VIEW_MODE_RADAR, VIEW_MODE_TEXT, VIEW_MODE_BARO,
+    VIEW_MODE_TIME, VIEW_MODE_IMU, VIEW_MODE_CONF, VIEW_MODE_WIND
+  };
+  const int count = sizeof(order) / sizeof(order[0]);
+  int current = 0;
+  while (current < count && order[current] != EPD_view_mode) current++;
+  if (current == count) current = 0;
+  for (int i = 1; i < count; ++i) {
+    int index = (current + (forward ? i : count - i)) % count;
+    if (EPD_pages_mask & (1 << order[index])) {
+      EPD_view_mode = order[index];
+      EPD_vmode_updated = true;
+      return;
+    }
+  }
+}
+
+void EPD_M1_Mode()
+{
+  if (EPD_M1_Wake()) return;
+  if (EPD_m1_editing) {
+    if (EPD_m1_editor_message == M1_EDITOR_MESSAGE_ERROR ||
+        EPD_m1_editor_message == M1_EDITOR_MESSAGE_SAVED) {
+      SoC->reset();
+      return;
+    }
+    if (EPD_m1_editor_message == M1_EDITOR_MESSAGE_UNAVAILABLE) {
+      EPD_m1_editing = false;
+    } else if (EPD_m1_editor_message != M1_EDITOR_MESSAGE_NONE) {
+      EPD_m1_editor_message = M1_EDITOR_MESSAGE_NONE;
+    } else if (EPD_m1_editor.page == M1_EDIT_DECISION) {
+      if (EPD_m1_editor.decision == M1_EDIT_CANCEL) {
+        EPD_m1_editing = false;
+      } else if (EPD_m1_editor.decision == M1_EDIT_REVIEW) {
+        M1Editor_next_page(&EPD_m1_editor);
+      } else {
+        M1SettingsValues changes;
+        if (!M1Editor_changes(EPD_m1_editor, &changes)) {
+          EPD_m1_editor_message = M1_EDITOR_MESSAGE_INVALID;
+        } else if (!changes.present[0] && !changes.present[1]) {
+          EPD_m1_editing = false;
+        } else {
+          M1EditorSaveResult result = nRF52_m1_editor_save(EPD_m1_editor.edited,
+                                                          changes);
+          EPD_m1_editor_message = result == M1_EDITOR_SAVE_OK ?
+              M1_EDITOR_MESSAGE_SAVED : result == M1_EDITOR_SAVE_USB_CONNECTED ?
+              M1_EDITOR_MESSAGE_USB : result == M1_EDITOR_SAVE_INVALID ?
+              M1_EDITOR_MESSAGE_INVALID : M1_EDITOR_MESSAGE_ERROR;
+        }
+      }
+    } else {
+      M1Editor_next_page(&EPD_m1_editor);
+    }
+    EPD_m1_editor_dirty = true;
+    EPDTimeMarker = millis() - 1001UL;
+    return;
+  }
+  EPD_M1_Step(true);
+}
+
+void EPD_M1_EditStart()
+{
+  if (EPD_M1_Wake() || EPD_view_mode != VIEW_MODE_CONF || EPD_m1_editing) return;
+  M1SettingsEffective effective;
+  EPD_m1_editor_message = nRF52_m1_editor_read(&effective) ?
+                          M1_EDITOR_MESSAGE_NONE : M1_EDITOR_MESSAGE_UNAVAILABLE;
+  if (EPD_m1_editor_message == M1_EDITOR_MESSAGE_NONE)
+    M1Editor_begin(&EPD_m1_editor, effective);
+  EPD_m1_editing = true;
+  EPD_m1_editor_dirty = true;
+  EPDTimeMarker = millis() - 1001UL;
+}
+
+void EPD_M1_EditChange(bool forward)
+{
+  if (!EPD_m1_editing || EPD_m1_editor_message != M1_EDITOR_MESSAGE_NONE) return;
+  M1Editor_change(&EPD_m1_editor, forward);
+  EPD_m1_editor_dirty = true;
+  EPDTimeMarker = millis() - 1001UL;
+}
+
+void EPD_M1_EditCancel()
+{
+  if (!EPD_m1_editing) return;
+  if (EPD_m1_editor_message == M1_EDITOR_MESSAGE_ERROR ||
+      EPD_m1_editor_message == M1_EDITOR_MESSAGE_SAVED) return;
+  EPD_m1_editing = false;
+  EPDTimeMarker = millis() - 1001UL;
+}
+
+bool EPD_M1_IsEditing()
+{
+  return EPD_m1_editing;
+}
+
+void EPD_M1_Back()
+{
+  bool woke = EPD_M1_Wake();
+  if (EPD_view_mode == VIEW_MODE_RADAR) {
+    EPD_radar_zoom();
+  } else if (!woke && EPD_view_mode != VIEW_MODE_CONF) {
+    EPD_M1_Step(false);
+  }
+}
+
+bool EPD_M1_IsRadar()
+{
+  return EPD_view_mode == VIEW_MODE_RADAR;
+}
+
+bool EPD_M1_IsConfig()
+{
+  return EPD_view_mode == VIEW_MODE_CONF;
+}
+
+void EPD_M1_RadarUnzoom()
+{
+  EPD_M1_Wake();
+  EPD_radar_unzoom(false);
+}
+
+void EPD_M1_Blank()
+{
+  if (hw_info.display != DISPLAY_EPD_1_54) return;
+#if defined(USE_EPD_TASK)
+  while (EPD_update_in_progress != EPD_UPDATE_NONE) delay(100);
+#endif
+  display->fillScreen(GxEPD_WHITE);
+#if defined(USE_EPD_TASK)
+  EPD_update_in_progress = EPD_UPDATE_SLOW;
+  while (EPD_update_in_progress != EPD_UPDATE_NONE) delay(100);
+#else
+  display->display(false);
+#endif
+  EPD_HIBERNATE;
+  EPD_m1_blanked = true;
+}
+#endif
 
 void EPD_Up()
 {

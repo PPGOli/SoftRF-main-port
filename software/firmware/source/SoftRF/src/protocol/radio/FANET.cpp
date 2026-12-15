@@ -30,6 +30,10 @@
 
 #include "../../../SoftRF.h"
 #include "../../driver/RF.h"
+#if defined(ARDUINO_ARCH_NRF52)
+#include "../../platform/M1Identity.h"
+#include "../../platform/nRF52.h"
+#endif
 
 const rf_proto_desc_t fanet_proto_desc = {
   .name             = {'F','A','N','E','T', 0},
@@ -233,7 +237,11 @@ bool fanet_decode(void *fanet_pkt, ufo_t *this_aircraft, ufo_t *fop) {
   if (pkt->ext_header == 0 && pkt->type == 1 ) {  /* Tracking  */
 
     /* ignore this device own (relayed) packets */
-    if (pkt->vendor  == SOFRF_FANET_VENDOR_ID &&
+    uint8_t local_vendor = SOFRF_FANET_VENDOR_ID;
+#if defined(ARDUINO_ARCH_NRF52)
+    if (nRF52_is_m1()) local_vendor = M1Identity_fanet_vendor(this_aircraft->addr);
+#endif
+    if (pkt->vendor  == local_vendor &&
         pkt->address == (this_aircraft->addr & 0xFFFF) /* && */
         /* pkt->forward == 1 */) {
       return rval;
@@ -241,6 +249,11 @@ bool fanet_decode(void *fanet_pkt, ufo_t *this_aircraft, ufo_t *fop) {
 
     fop->protocol = RF_PROTOCOL_FANET;
     fop->addr     = (pkt->vendor << 16) | pkt->address;
+#if defined(ARDUINO_ARCH_NRF52)
+    fop->m1_target_airborne_known = nRF52_is_m1();
+    fop->m1_target_airborne = fop->m1_target_airborne_known;
+    fop->m1_target_relayed = false;
+#endif
 
 #if defined(FANET_DEPRECATED)
     fop->latitude  = payload_compressed2coord(pkt->latitude, this_aircraft->latitude);
@@ -321,6 +334,26 @@ bool fanet_decode(void *fanet_pkt, ufo_t *this_aircraft, ufo_t *fop) {
 
 size_t fanet_encode(void *fanet_pkt, ufo_t *this_aircraft) {
 
+#if defined(ARDUINO_ARCH_NRF52)
+  static uint32_t fanet_name_last_ms = 0;
+  if (nRF52_is_m1() && m1_fanet_name[0] != '\0') {
+    uint32_t now = millis();
+    if ((uint32_t)(now - fanet_name_last_ms) >= 120000) {
+      fanet_name_last_ms = now;
+      size_t name_length = strnlen(m1_fanet_name, FANET_NAME_MAX_SIZE);
+      if (name_length > 0) {
+        uint8_t *name_packet = (uint8_t *)fanet_pkt;
+        name_packet[0] = (2 & 0x3f) | (1 << 6);
+        name_packet[1] = M1Identity_fanet_vendor(this_aircraft->addr);
+        name_packet[2] = this_aircraft->addr & 0xff;
+        name_packet[3] = (this_aircraft->addr >> 8) & 0xff;
+        memcpy(name_packet + FANET_HEADER_SIZE, m1_fanet_name, name_length);
+        return FANET_HEADER_SIZE + name_length;
+      }
+    }
+  }
+#endif
+
   uint32_t id = this_aircraft->addr;
   float lat = this_aircraft->latitude;
   float lon = this_aircraft->longitude;
@@ -340,6 +373,9 @@ size_t fanet_encode(void *fanet_pkt, ufo_t *this_aircraft) {
   pkt->type           = 1;  /* Tracking  */
 
   pkt->vendor         = SOFRF_FANET_VENDOR_ID;
+#if defined(ARDUINO_ARCH_NRF52)
+  if (nRF52_is_m1()) pkt->vendor = M1Identity_fanet_vendor(id);
+#endif
   pkt->address        = id & 0xFFFF;
 
 #if defined(FANET_DEPRECATED)

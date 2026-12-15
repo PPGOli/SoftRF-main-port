@@ -120,6 +120,23 @@ bool uat978_decode(void *pkt, ufo_t *this_aircraft, ufo_t *fop) {
     fop->addr_type     = ADDR_TYPE_ICAO;
     fop->timestamp     = this_aircraft->timestamp;
 
+#if defined(ARDUINO_ARCH_NRF52)
+    const bool m1 = nRF52_is_m1();
+    fop->m1_target_airborne_known = m1 && mdb_down.has_sv &&
+                                    mdb_down.airground_state != AG_RESERVED;
+    fop->m1_target_airborne = fop->m1_target_airborne_known &&
+        (mdb_down.airground_state == AG_SUBSONIC ||
+         mdb_down.airground_state == AG_SUPERSONIC);
+    fop->m1_target_relayed = false;
+    fop->m1_target_tisb_known = m1 &&
+        (mdb_down.address_qualifier == AQ_ADSB_ICAO ||
+         mdb_down.address_qualifier == AQ_TISB_ICAO ||
+         mdb_down.address_qualifier == AQ_TISB_OTHER);
+    fop->m1_target_tisb = m1 &&
+        (mdb_down.address_qualifier == AQ_TISB_ICAO ||
+         mdb_down.address_qualifier == AQ_TISB_OTHER);
+#endif
+
     fop->stealth       = false;
     fop->no_track      = false;
 

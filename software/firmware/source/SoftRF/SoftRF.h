@@ -34,8 +34,12 @@
 #include <raspi/raspi.h>
 #endif /* RASPBERRY_PI */
 
+#if defined(ARDUINO_ARCH_NRF52)
+#include "src/platform/M1LatestTracker.h"
+#endif
+
 #define SOFTRF_IDENT            "SoftRF"
-#define SOFTRF_FIRMWARE_VERSION "1.10-MB1"
+#define SOFTRF_FIRMWARE_VERSION "1.10-MB2-test"
 #define SOFTRF_USB_FW_VERSION   0x0110
 
 #define ENTRY_EXPIRATION_TIME   10 /* seconds */
@@ -145,6 +149,21 @@ typedef struct UFO {
     float     distance;
     float     bearing;
     int8_t    alarm_level;
+#if defined(ARDUINO_ARCH_NRF52)
+    float     m1_v7_turnrate;
+    uint32_t  m1_v7_sample_ms;
+    int8_t    m1_v7_circling;
+    bool      m1_v7_motion;
+    bool      m1_v7_airborne;
+    bool      m1_v7_relayed;
+    bool      m1_target_airborne_known; /* false when inferred or unavailable */
+    bool      m1_target_airborne;
+    bool      m1_target_relayed;
+    bool      m1_target_tisb_known;
+    bool      m1_target_tisb;
+    M1LatestTracker m1_latest_history;
+    M1LatestAlertState m1_latest_alert;
+#endif
 
     /* ADS-B (ES, UAT, GDL90) specific data */
     uint8_t   callsign[8];

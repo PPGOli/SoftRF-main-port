@@ -29,6 +29,11 @@
 #include "../../driver/Baro.h"
 #include "../../TrafficHelper.h"
 #include "../../Wind.h"
+#if defined(ARDUINO_ARCH_NRF52)
+#include "../../platform/M1Traffic.h"
+#include "../../platform/M1NMEA.h"
+#include "../../platform/nRF52.h"
+#endif
 
 #define ADDR_TO_HEX_STR(s, c) (s += String((c) < 0x10 ? "0" : "") + String((c), HEX))
 
@@ -66,6 +71,22 @@ const char *NMEA_CallSign_Prefix[] = {
 #define isTimeToPGRMZ() (millis() - PGRMZ_TimeMarker > 1000)
 unsigned long PGRMZ_TimeMarker = 0;
 static unsigned long Wind_TimeMarker = 0;
+
+#if defined(ARDUINO_ARCH_NRF52)
+bool NMEA_M1_secondary_enabled(uint8_t mask, uint8_t species)
+{
+  return nRF52_is_m1() &&
+         M1NMEA_secondary_selected(mask, species, m1_nmea_out2,
+                                   settings->nmea_out, settings->gdl90,
+                                   settings->d1090);
+}
+
+void NMEA_M1_route(bool primary, bool secondary, byte *buf, size_t size, bool nl)
+{
+  if (primary) NMEA_Out(settings->nmea_out, buf, size, nl);
+  if (secondary) NMEA_Out(m1_nmea_out2, buf, size, nl);
+}
+#endif
 
 #if defined(ENABLE_AHRS)
 #include "../../driver/AHRSHelper.h"
@@ -108,9 +129,11 @@ TinyGPSCustom S_Version;
 TinyGPSCustom S_IGC_Key;
 #endif /* USE_OGN_ENCRYPTION */
 
-#if defined(USE_SKYVIEW_CFG)
+#if defined(USE_SKYVIEW_CFG) || (defined(ARDUINO_ARCH_NRF52) && defined(SOFTRF_ENABLE_PAW))
 #include "../../driver/EPD.h"
+#endif
 
+#if defined(USE_SKYVIEW_CFG)
 TinyGPSCustom V_Version; /* 1 */
 TinyGPSCustom V_Adapter;
 TinyGPSCustom V_Connection;
@@ -251,50 +274,88 @@ void NMEA_setup()
 
 void NMEA_loop()
 {
-  if (settings->nmea_s && wind_estimate_valid &&
+  bool output_wind = settings->nmea_s;
+  bool output_pgrmz = settings->nmea_s;
+  bool output_lk8 = settings->nmea_s;
+#if defined(ARDUINO_ARCH_NRF52)
+  bool secondary_wind = NMEA_M1_secondary_enabled(m1_nmea2.sensor, M1_NMEA_SENSOR_WIND);
+  bool secondary_pgrmz = NMEA_M1_secondary_enabled(m1_nmea2.sensor, M1_NMEA_SENSOR_PGRMZ);
+  bool secondary_lk8 = NMEA_M1_secondary_enabled(m1_nmea2.sensor, M1_NMEA_SENSOR_LK8);
+#else
+  const bool secondary_wind = false, secondary_pgrmz = false, secondary_lk8 = false;
+#endif
+#if defined(ARDUINO_ARCH_NRF52)
+  if (nRF52_is_m1()) {
+    output_wind = (m1_nmea_s_mask & M1_NMEA_SENSOR_WIND) != 0;
+    output_pgrmz = (m1_nmea_s_mask & M1_NMEA_SENSOR_PGRMZ) != 0;
+    output_lk8 = (m1_nmea_s_mask & M1_NMEA_SENSOR_LK8) != 0;
+  }
+#endif
+  if ((output_wind || secondary_wind) && wind_estimate_valid &&
       millis() - Wind_TimeMarker >= 123000UL) {
     snprintf_P(NMEABuffer, sizeof(NMEABuffer),
                PSTR("$PSWSD,%.1f,%.0f*"),
                wind_speed / _GPS_MPS_PER_KNOT, wind_direction);
     NMEA_add_checksum(NMEABuffer, sizeof(NMEABuffer) - strlen(NMEABuffer));
+#if defined(ARDUINO_ARCH_NRF52)
+    NMEA_M1_route(output_wind, secondary_wind, (byte *) NMEABuffer, strlen(NMEABuffer), false);
+#else
     NMEA_Out(settings->nmea_out, (byte *) NMEABuffer, strlen(NMEABuffer), false);
+#endif
     Wind_TimeMarker = millis();
   }
 
-  if (settings->nmea_s && ThisAircraft.pressure_altitude != 0.0 && isTimeToPGRMZ()) {
+  if ((output_pgrmz || output_lk8 || secondary_pgrmz || secondary_lk8) &&
+      ThisAircraft.pressure_altitude != 0.0 && isTimeToPGRMZ()) {
 
-    int altitude = constrain(
-            (int) (ThisAircraft.pressure_altitude * _GPS_FEET_PER_METER),
-            -1000, 60000);
+    if (output_pgrmz || secondary_pgrmz) {
+      int altitude = constrain(
+              (int) (ThisAircraft.pressure_altitude * _GPS_FEET_PER_METER),
+              -1000, 60000);
 
-    /* https://developer.garmin.com/downloads/legacy/uploads/2015/08/190-00684-00.pdf */
-    snprintf_P(NMEABuffer, sizeof(NMEABuffer), PSTR("$PGRMZ,%d,f,%c*"),
-               altitude, isValidGNSSFix() ? '3' : '1'); /* feet , 3D fix */
+      /* https://developer.garmin.com/downloads/legacy/uploads/2015/08/190-00684-00.pdf */
+      snprintf_P(NMEABuffer, sizeof(NMEABuffer), PSTR("$PGRMZ,%d,f,%c*"),
+                 altitude, isValidGNSSFix() ? '3' : '1'); /* feet , 3D fix */
 
-    NMEA_add_checksum(NMEABuffer, sizeof(NMEABuffer) - strlen(NMEABuffer));
+      NMEA_add_checksum(NMEABuffer, sizeof(NMEABuffer) - strlen(NMEABuffer));
 
-    NMEA_Out(settings->nmea_out, (byte *) NMEABuffer, strlen(NMEABuffer), false);
+#if defined(ARDUINO_ARCH_NRF52)
+      NMEA_M1_route(output_pgrmz, secondary_pgrmz, (byte *) NMEABuffer, strlen(NMEABuffer), false);
+#else
+      NMEA_Out(settings->nmea_out, (byte *) NMEABuffer, strlen(NMEABuffer), false);
+#endif
+    }
 
 #if !defined(EXCLUDE_LK8EX1)
-    char str_Vcc[6];
-    dtostrf(Battery_voltage(), 3, 1, str_Vcc);
+    if (output_lk8 || secondary_lk8) {
+      char str_Vcc[6];
+      dtostrf(Battery_voltage(), 3, 1, str_Vcc);
 
-    snprintf_P(NMEABuffer, sizeof(NMEABuffer), PSTR("$LK8EX1,999999,%d,%d,%d,%s*"),
-            constrain((int) ThisAircraft.pressure_altitude, -1000, 99998), /* meters */
-            (int) ((ThisAircraft.vs * 100) / (_GPS_FEET_PER_METER * 60)),  /* cm/s   */
-            constrain((int) Baro_temperature(), -99, 98),                  /* deg. C */
-            str_Vcc);
+      snprintf_P(NMEABuffer, sizeof(NMEABuffer), PSTR("$LK8EX1,999999,%d,%d,%d,%s*"),
+              constrain((int) ThisAircraft.pressure_altitude, -1000, 99998), /* meters */
+              (int) ((ThisAircraft.vs * 100) / (_GPS_FEET_PER_METER * 60)),  /* cm/s   */
+              constrain((int) Baro_temperature(), -99, 98),                  /* deg. C */
+              str_Vcc);
 
-    NMEA_add_checksum(NMEABuffer, sizeof(NMEABuffer) - strlen(NMEABuffer));
+      NMEA_add_checksum(NMEABuffer, sizeof(NMEABuffer) - strlen(NMEABuffer));
 
-    NMEA_Out(settings->nmea_out, (byte *) NMEABuffer, strlen(NMEABuffer), false);
+#if defined(ARDUINO_ARCH_NRF52)
+      NMEA_M1_route(output_lk8, secondary_lk8, (byte *) NMEABuffer, strlen(NMEABuffer), false);
+#else
+      NMEA_Out(settings->nmea_out, (byte *) NMEABuffer, strlen(NMEABuffer), false);
+#endif
+    }
 #endif /* EXCLUDE_LK8EX1 */
 
     PGRMZ_TimeMarker = millis();
   }
 
 #if defined(ENABLE_AHRS)
-  if (settings->nmea_s && isTimeToRPYL()) {
+  if (settings->nmea_s
+#if defined(ARDUINO_ARCH_NRF52)
+      && !nRF52_is_m1()
+#endif
+      && isTimeToRPYL()) {
 
     AHRS_NMEA();
 
@@ -454,10 +515,26 @@ void NMEA_Export()
     uint32_t HP_addr   = 0;
 
     bool has_Fix       = isValidFix() || (settings->mode == SOFTRF_MODE_TXRX_TEST);
+#if defined(ARDUINO_ARCH_NRF52)
+    bool secondary_traffic = NMEA_M1_secondary_enabled(m1_nmea2.traffic, 1);
+    uint32_t export_expiration = nRF52_is_m1() ? m1_expire : EXPORT_EXPIRATION_TIME;
+#else
+    const bool secondary_traffic = false;
+    uint32_t export_expiration = EXPORT_EXPIRATION_TIME;
+#endif
 
     if (has_Fix) {
+#if defined(ARDUINO_ARCH_NRF52)
+      int export_order[MAX_TRACKING_OBJECTS];
+      for (int i = 0; i < MAX_TRACKING_OBJECTS; ++i) export_order[i] = i;
+      if (nRF52_is_m1() && m1_follow_id)
+        M1Traffic_export_order(Container, MAX_TRACKING_OBJECTS, m1_follow_id, export_order);
+      for (int index=0; index < MAX_TRACKING_OBJECTS; index++) {
+        int i = export_order[index];
+#else
       for (int i=0; i < MAX_TRACKING_OBJECTS; i++) {
-        if (Container[i].addr && (this_moment - Container[i].timestamp) <= EXPORT_EXPIRATION_TIME) {
+#endif
+        if (Container[i].addr && (this_moment - Container[i].timestamp) <= export_expiration) {
 
 #if 0
           Serial.println(fo.addr);
@@ -470,8 +547,9 @@ void NMEA_Export()
           Serial.println(fo.stealth);
           Serial.println(fo.no_track);
 #endif
-          if (settings->nmea_l) {
+          if (settings->nmea_l || secondary_traffic) {
             distance = Container[i].distance;
+            alarm_level = Container[i].alarm_level;
 
             float max_distance;
             max_distance = Container[i].protocol == RF_PROTOCOL_ADSB_1090 ||
@@ -479,7 +557,28 @@ void NMEA_Export()
                            Container[i].protocol == RF_PROTOCOL_FANET ?
                            ALARM_ZONE_NONE_EXT : ALARM_ZONE_NONE;
 
-            if (distance < max_distance) {
+#if defined(ARDUINO_ARCH_NRF52)
+            int range_alt_diff = (int)(Container[i].altitude - ThisAircraft.altitude);
+            bool followed_for_range = nRF52_is_m1() &&
+                                      Container[i].addr == m1_follow_id;
+            if (nRF52_is_m1() && alarm_level == ALARM_LEVEL_NONE &&
+                Container[i].protocol != RF_PROTOCOL_ADSB_1090 &&
+                Container[i].protocol != RF_PROTOCOL_ADSB_UAT &&
+                !followed_for_range &&
+                (distance > (m1_hrange ? 1000.0f * m1_hrange : 100000.0f) ||
+                 abs(range_alt_diff) > (m1_vrange ? 100 * m1_vrange : 20000))) {
+              continue;
+            }
+#endif
+
+            bool followed = false;
+#if defined(ARDUINO_ARCH_NRF52)
+            followed = nRF52_is_m1() &&
+                       !Container[i].stealth && !Container[i].no_track &&
+                       !ThisAircraft.stealth &&
+                       M1Traffic_export_followed(m1_follow_id, Container[i].addr, distance);
+#endif
+            if (distance < max_distance || followed) {
 
               total_objects++;
 
@@ -527,28 +626,45 @@ void NMEA_Export()
                   str.c_str(), str.length());
               }
 
+              const char *callsign_marker = "!";
+              const char *callsign_text = NMEA_Callsign;
+#if defined(ARDUINO_ARCH_NRF52)
+              if (nRF52_is_m1() && !m1_pflaa_cs) {
+                callsign_marker = "";
+                callsign_text = "";
+              }
+#endif
+
               data_source = (Container[i].protocol == RF_PROTOCOL_ADSB_UAT ||
                              Container[i].protocol == RF_PROTOCOL_ADSB_1090) ?
                             DATA_SOURCE_ADSB : DATA_SOURCE_FLARM;
 
               snprintf_P(NMEABuffer, sizeof(NMEABuffer),
-                      PSTR("$PFLAA,%d,%d,%d,%d,%d,%06X!%s,%d,,%d,%s,%X" PFLAA_EXT1_FMT "*"),
+                      PSTR("$PFLAA,%d,%d,%d,%d,%d,%06X%s%s,%d,,%d,%s,%X" PFLAA_EXT1_FMT "*"),
                       alarm_level,
                       (int) (distance * cos(radians(bearing))), (int) (distance * sin(radians(bearing))),
-                      alt_diff, addr_type, Container[i].addr, NMEA_Callsign,
+                      alt_diff, addr_type, Container[i].addr, callsign_marker, callsign_text,
                       (int) Container[i].course, (int) (Container[i].speed * _GPS_MPS_PER_KNOT),
                       ltrim(str_climb_rate), Container[i].aircraft_type
                       PFLAA_EXT1_ARGS );
 
               NMEA_add_checksum(NMEABuffer, sizeof(NMEABuffer) - strlen(NMEABuffer));
 
+              bool primary_traffic = settings->nmea_l;
+              bool secondary_target = secondary_traffic;
 #if defined(SOFTRF_ENABLE_FNF)
-              if (Container[i].protocol != RF_PROTOCOL_FANET ||
-                  !FNF_is_destination(settings->nmea_out))
+              if (Container[i].protocol == RF_PROTOCOL_FANET) {
+                primary_traffic = primary_traffic && !FNF_is_destination(settings->nmea_out);
+#if defined(ARDUINO_ARCH_NRF52)
+                secondary_target = secondary_target && !FNF_is_destination(m1_nmea_out2);
 #endif
-              {
-                NMEA_Out(settings->nmea_out, (byte *) NMEABuffer, strlen(NMEABuffer), false);
               }
+#endif
+#if defined(ARDUINO_ARCH_NRF52)
+              NMEA_M1_route(primary_traffic, secondary_target, (byte *) NMEABuffer, strlen(NMEABuffer), false);
+#else
+              if (primary_traffic) NMEA_Out(settings->nmea_out, (byte *) NMEABuffer, strlen(NMEABuffer), false);
+#endif
 
               /* Most close traffic is treated as highest priority target */
               if (distance < HP_distance && abs(alt_diff) < VERTICAL_VISIBILITY_RANGE) {
@@ -566,7 +682,7 @@ void NMEA_Export()
     }
 
     /* One PFLAU NMEA sentence is mandatory regardless of traffic reception status */
-    if (settings->nmea_l) {
+    if (settings->nmea_l || secondary_traffic) {
       float voltage    = Battery_voltage();
       int power_status = voltage > BATTERY_THRESHOLD_INVALID &&
                          voltage < Battery_threshold() ?
@@ -596,7 +712,11 @@ void NMEA_Export()
 
       NMEA_add_checksum(NMEABuffer, sizeof(NMEABuffer) - strlen(NMEABuffer));
 
+#if defined(ARDUINO_ARCH_NRF52)
+      NMEA_M1_route(settings->nmea_l, secondary_traffic, (byte *) NMEABuffer, strlen(NMEABuffer), false);
+#else
       NMEA_Out(settings->nmea_out, (byte *) NMEABuffer, strlen(NMEABuffer), false);
+#endif
 
 #if !defined(EXCLUDE_SOFTRF_HEARTBEAT)
       snprintf_P(NMEABuffer, sizeof(NMEABuffer),
@@ -606,7 +726,8 @@ void NMEA_Export()
 
       NMEA_add_checksum(NMEABuffer, sizeof(NMEABuffer) - strlen(NMEABuffer));
 
-      NMEA_Out(settings->nmea_out, (byte *) NMEABuffer, strlen(NMEABuffer), false);
+      if (settings->nmea_l)
+        NMEA_Out(settings->nmea_out, (byte *) NMEABuffer, strlen(NMEABuffer), false);
 #endif /* EXCLUDE_SOFTRF_HEARTBEAT */
     }
 }
@@ -758,6 +879,121 @@ void NMEA_GGA()
 #include "GDL90.h"
 #include "D1090.h"
 
+#if defined(ARDUINO_ARCH_NRF52) && defined(SOFTRF_ENABLE_PAW)
+#include "M1Config.h"
+extern uint8_t GNSSbuf[];
+extern int GNSS_cnt;
+extern volatile M1SettingsStatus m1_settings_status;
+static void nmea_cfg_restart();
+static M1ConfigStage m1_config_stage = {};
+
+static void m1_config_emit(const char *text, void *)
+{
+  NMEA_Out(C_NMEA_Source, (byte *)text, strlen(text), false);
+}
+
+static bool m1_config_process()
+{
+  if (!nRF52_is_m1()) return false;
+  int start = GNSS_cnt;
+  while (start >= 0 && GNSSbuf[start] != '$') --start;
+  if (start < 0) return false;
+  M1ConfigCommand command = M1Config_parse((const char *)&GNSSbuf[start],
+                                            GNSS_cnt - start);
+  if (command.type == M1_CONFIG_OTHER) return false;
+
+  // TinyGPS commits all listeners, including fields absent from this sentence.
+  // Consume them so a subsequent unrelated sentence cannot replay this command.
+  if (C_Version.isUpdated()) C_Version.value();
+#if defined(USE_OGN_ENCRYPTION)
+  if (S_Version.isUpdated()) S_Version.value();
+  if (S_IGC_Key.isUpdated()) S_IGC_Key.value();
+#endif
+
+  M1ConfigRuntime current = {
+    settings->rf_protocol, settings->alt_rf_protocol, settings->flr_adsl,
+    settings->txpower, settings->volume, settings->nmea_out,
+    settings->stealth, settings->no_track, settings->freq_corr,
+    m1_settings_status.error == M1_SETTINGS_ERROR_NONE ?
+      m1_settings_status.source : M1_SETTINGS_UNAVAILABLE,
+    m1_identity, settings->band, settings->aircraft_type, settings->alarm,
+    settings->pointer, nRF52_m1_config_writable(), ui->units, ui->zoom,
+    ui->rotate, ui->orientation, ui->adb, ui->idpref, ui->aghost, ui->vmode,
+    ui->team, m1_ignore_id, m1_follow_id, settings->gdl90, settings->d1090,
+    settings->power_save, settings->nmea_g, settings->nmea_l, m1_nmea_s_mask,
+    m1_nmea_out2, m1_hrange, m1_vrange, m1_expire, m1_pflaa_cs, m1_nmea2,
+    m1_gn_to_gp
+  };
+  if (M1Config_stage_expired(m1_config_stage, millis()))
+    M1Config_stage_reset(&m1_config_stage);
+  if (command.type == M1_CONFIG_DUMP &&
+      (!m1_config_stage.active || m1_config_stage.owner == C_NMEA_Source))
+    M1Config_stage_reset(&m1_config_stage);
+  if (command.type == M1_CONFIG_INVALID && m1_config_stage.active &&
+      m1_config_stage.owner == C_NMEA_Source)
+    m1_config_stage.invalid = true;
+  if (current.writable && command.type == M1_CONFIG_WRITE) {
+    M1ConfigStageResult result = !strcmp(command.key, "txn_count") ?
+      M1Config_stage_begin(&m1_config_stage, command, C_NMEA_Source, millis()) :
+      M1Config_stage_write(&m1_config_stage, command, C_NMEA_Source, millis());
+    const char *body = result == M1_CONFIG_STAGE_OK ? "PSRFS,OK,STAGED" :
+                       result == M1_CONFIG_STAGE_BUSY ? "PSRFS,ERR,BUSY" :
+                                                       "PSRFS,ERR,INVALID";
+    char reply[48];
+    if (M1Config_sentence(body, reply, sizeof(reply))) m1_config_emit(reply, NULL);
+    return true;
+  }
+  if (current.writable && command.type == M1_CONFIG_SAVE) {
+    M1SettingsEffective effective, candidate;
+    if (!nRF52_m1_config_read(&effective) ||
+        !M1Config_stage_apply(m1_config_stage, C_NMEA_Source, millis(),
+                              effective, &candidate)) {
+      char reply[48];
+      if (M1Config_sentence("PSRFC,ERR,INVALID", reply, sizeof(reply)))
+        m1_config_emit(reply, NULL);
+      return true;
+    }
+    M1SettingsValues changes = m1_config_stage.values;
+    M1Config_stage_reset(&m1_config_stage);
+    if (current.source == M1_SETTINGS_FILE) {
+      M1EditorSaveResult result = nRF52_m1_editor_save(candidate, changes);
+      if (result == M1_EDITOR_SAVE_OK) {
+        SoC->WDT_fini();
+        nmea_cfg_restart();
+      } else {
+        const char *body = result == M1_EDITOR_SAVE_USB_CONNECTED ?
+          "PSRFC,ERR,READ_ONLY" : "PSRFC,ERR,STORAGE";
+        char reply[48];
+        if (M1Config_sentence(body, reply, sizeof(reply))) m1_config_emit(reply, NULL);
+      }
+      return true;
+    }
+    SoC->WDT_fini();
+    if (SoC->Bluetooth_ops) SoC->Bluetooth_ops->fini();
+    if (!nRF52_m1_softdevice_disabled()) {
+      SoC->WDT_setup();
+      char reply[48];
+      if (M1Config_sentence("PSRFC,ERR,STORAGE", reply, sizeof(reply)))
+        m1_config_emit(reply, NULL);
+      return true;
+    }
+    if (!nRF52_m1_config_save(candidate)) {
+      Serial.println(F("ERROR: M1 settings save was not confirmed."));
+      if (SoC->Bluetooth_ops) SoC->Bluetooth_ops->setup();
+      SoC->WDT_setup();
+      char reply[48];
+      if (M1Config_sentence("PSRFC,ERR,STORAGE", reply, sizeof(reply)))
+        m1_config_emit(reply, NULL);
+      return true;
+    }
+    nmea_cfg_restart();
+    return true;
+  }
+  M1Config_respond(command, current, m1_config_emit, NULL);
+  return true;
+}
+#endif
+
 #if !defined(SERIAL_FLUSH)
 #define SERIAL_FLUSH()       Serial.flush()
 #endif
@@ -775,8 +1011,31 @@ static void nmea_cfg_restart()
   SoC->reset();
 }
 
+#if defined(ARDUINO_ARCH_NRF52)
+static bool nmea_m1_reject_save(const char *sentence)
+{
+  if (!nRF52_is_m1()) return false;
+  char reply[48];
+  snprintf(reply, sizeof(reply), "$%s,ERR,READ_ONLY*", sentence);
+  NMEA_add_checksum(reply, sizeof(reply) - strlen(reply));
+  NMEA_Out(C_NMEA_Source, (byte *)reply, strlen(reply), false);
+  return true;
+}
+#endif
+
 void NMEA_Process_SRF_SKV_Sentences()
 {
+#if defined(ARDUINO_ARCH_NRF52) && defined(SOFTRF_ENABLE_PAW)
+      if (m1_config_process()) return;
+#endif
+#if defined(ARDUINO_ARCH_NRF52) && defined(USE_OGN_ENCRYPTION)
+      // LF-only input can commit TinyGPS listeners without invoking this
+      // handler. Never replay a stale PSRFS security-key query on the M1.
+      if (nRF52_is_m1()) {
+        if (S_Version.isUpdated()) S_Version.value();
+        if (S_IGC_Key.isUpdated()) S_IGC_Key.value();
+      }
+#endif
 #if defined(SOFTRF_ENABLE_PAW)
       if (M_Version.isUpdated()) {
         char reply[64];
@@ -789,6 +1048,9 @@ void NMEA_Process_SRF_SKV_Sentences()
           snprintf(reply, sizeof(reply), "$PSRFM,1,%u,%u*",
                    settings->alt_rf_protocol, settings->flr_adsl);
         } else if (strcmp(version, "1") == 0 && has_alternate) {
+#if defined(ARDUINO_ARCH_NRF52)
+          if (nmea_m1_reject_save("PSRFM")) return;
+#endif
           char *end = NULL;
           unsigned long alternate = strtoul(value, &end, 10);
           uint8_t combined = settings->flr_adsl;
@@ -869,6 +1131,9 @@ void NMEA_Process_SRF_SKV_Sentences()
           NMEA_Out(dest, (byte *) psrfc_buf, strlen(psrfc_buf), false);
 
         } else if (atoi(C_Version.value()) == PSRFC_VERSION) {
+#if defined(ARDUINO_ARCH_NRF52)
+          if (nmea_m1_reject_save("PSRFC")) return;
+#endif
           bool cfg_is_updated = false;
 
           if (C_Mode.isUpdated())
@@ -1064,6 +1329,9 @@ void NMEA_Process_SRF_SKV_Sentences()
           NMEA_Out(C_NMEA_Source, (byte *) pskvc_buf, strlen(pskvc_buf), false);
 
         } else if (atoi(V_Version.value()) == PSKVC_VERSION) {
+#if defined(ARDUINO_ARCH_NRF52)
+          if (nmea_m1_reject_save("PSKVC")) return;
+#endif
           bool cfg_is_updated = false;
 
           if (V_Adapter.isUpdated())

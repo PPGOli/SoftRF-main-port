@@ -16,6 +16,10 @@
 #include "driver/RF.h"
 #include "TrafficHelper.h"
 #include "Wind.h"
+#include "WindMotion.h"
+#if defined(ARDUINO_ARCH_NRF52)
+#include "platform/M1Airborne.h"
+#endif
 
 static const float KNOTS_TO_MPS = 0.514444f;
 static const float DEGREES_TO_RADIANS = 0.0174532925f;
@@ -28,6 +32,12 @@ float wind_direction = 0.0f;
 bool wind_estimate_valid = false;
 uint32_t wind_estimate_time = 0;
 static unsigned long wind_estimate_marker;
+static WindMotion wind_motion;
+#if defined(ARDUINO_ARCH_NRF52)
+static WindOwnshipProjection wind_ownship_projection;
+static WindCircleAverage wind_circle_average;
+static M1AirborneState wind_m1_airborne;
+#endif
 
 static bool has_previous_sample;
 static uint32_t previous_sample_time;
@@ -109,6 +119,11 @@ static void update_wind_estimate()
   wind_estimate_valid = true;
   wind_estimate_time = ThisAircraft.timestamp;
   wind_estimate_marker = millis();
+#if defined(ARDUINO_ARCH_NRF52)
+  if (nRF52_is_m1() && m1_identity.method == 0) {
+    ThisAircraft.addr = M1Identity_random(m1_identity.method, millis());
+  }
+#endif
   reset_circle();
 }
 
@@ -173,6 +188,15 @@ void Wind_update(bool valid_fix)
   }
 
   if (!valid_fix) {
+    WindMotion_update(&wind_motion, false, 0, millis(), 0, 0);
+#if defined(ARDUINO_ARCH_NRF52)
+    wind_ownship_projection = {};
+    WindMotion_circle_reset(&wind_circle_average);
+    if (settings->alarm == TRAFFIC_ALARM_LEGACY)
+      wind_m1_airborne.previous_valid = false;
+    else
+      wind_m1_airborne = {};
+#endif
     has_previous_sample = false;
     reset_circle();
     return;
@@ -180,13 +204,20 @@ void Wind_update(bool valid_fix)
 
   update_flight_state();
 
-  if (ThisAircraft.timestamp == previous_sample_time) {
-    return;
-  }
-
+  const uint32_t now_ms = millis();
+  const uint32_t course_age = gnss.course.age();
   if (!gnss.course.isValid() || !gnss.speed.isValid() ||
-      gnss.course.age() >= NMEA_EXP_TIME ||
+      course_age >= NMEA_EXP_TIME ||
       gnss.speed.age() >= NMEA_EXP_TIME) {
+    WindMotion_update(&wind_motion, false, 0, millis(), 0, 0);
+#if defined(ARDUINO_ARCH_NRF52)
+    wind_ownship_projection = {};
+    WindMotion_circle_reset(&wind_circle_average);
+    if (settings->alarm == TRAFFIC_ALARM_LEGACY)
+      wind_m1_airborne.previous_valid = false;
+    else
+      wind_m1_airborne = {};
+#endif
     has_previous_sample = false;
     reset_circle();
     return;
@@ -195,6 +226,42 @@ void Wind_update(bool valid_fix)
   const float course = ThisAircraft.course;
   const float speed_mps = ThisAircraft.speed * KNOTS_TO_MPS;
   const uint32_t sample_time = ThisAircraft.timestamp;
+  WindMotion_update(&wind_motion, true, now_ms - course_age, now_ms, course, speed_mps);
+#if defined(ARDUINO_ARCH_NRF52)
+  if (nRF52_is_m1()) {
+    uint32_t sample_ms = now_ms - course_age;
+    if (settings->alarm == TRAFFIC_ALARM_LEGACY) {
+      bool slow = ThisAircraft.aircraft_type == AIRCRAFT_TYPE_PARAGLIDER ||
+                  ThisAircraft.aircraft_type == AIRCRAFT_TYPE_HANGGLIDER ||
+                  ThisAircraft.aircraft_type == AIRCRAFT_TYPE_BALLOON;
+      if (!M1Airborne_update(&wind_m1_airborne, sample_ms, ThisAircraft.latitude,
+                             ThisAircraft.longitude, ThisAircraft.altitude,
+                             ThisAircraft.speed, course, slow)) {
+        wind_m1_airborne.previous_valid = false;
+        Serial.println(F("M1: invalid airborne sample"));
+      }
+    } else {
+      wind_m1_airborne = {};
+    }
+    if (!wind_ownship_projection.sampled ||
+        (int32_t)(sample_ms - wind_ownship_projection.timestamp) >= 600) {
+      if (!WindMotion_project_ownship(
+              &wind_ownship_projection, sample_ms, speed_mps, course,
+              wind_estimate_valid ? filtered_north_wind : 0,
+              wind_estimate_valid ? filtered_east_wind : 0,
+              wind_motion.circling,
+              wind_circle_average.average_valid ?
+                  wind_circle_average.average_turnrate : 0,
+              wind_circle_average.average_valid ?
+                  wind_circle_average.average_airspeed : 0))
+        wind_ownship_projection = {};
+    }
+  }
+#endif
+
+  if (sample_time == previous_sample_time) {
+    return;
+  }
 
   if (!isfinite(course) || !isfinite(speed_mps)) {
     has_previous_sample = false;
@@ -216,9 +283,17 @@ void Wind_update(bool valid_fix)
 
   if (interval == 0 || interval > 4 || speed_mps < 1.0f ||
       fabsf(delta) < 1.0f || fabsf(delta) > 45.0f) {
+#if defined(ARDUINO_ARCH_NRF52)
+    WindMotion_circle_reset(&wind_circle_average);
+#endif
     reset_circle();
     return;
   }
+
+#if defined(ARDUINO_ARCH_NRF52)
+  WindMotion_circle_sample(&wind_circle_average, sample_time * 1000UL,
+                           course, speed_mps);
+#endif
 
   const int8_t direction = delta > 0.0f ? 1 : -1;
   if (turn_direction != 0 && direction != turn_direction) {
@@ -234,6 +309,36 @@ void Wind_update(bool valid_fix)
     update_wind_estimate();
   }
 }
+
+bool Wind_motion(float *rate, int8_t *circling)
+{
+  return WindMotion_read(wind_motion, millis(), rate, circling);
+}
+
+#if defined(ARDUINO_ARCH_NRF52)
+bool Wind_m1_airborne()
+{
+  return flight_mode_override ? flight_mode_override == 1 :
+                                wind_m1_airborne.confidence > 0;
+}
+
+void Wind_components(float *north, float *east)
+{
+  const bool valid = wind_estimate_valid &&
+      (uint32_t)(millis() - wind_estimate_marker) < WIND_ESTIMATE_TIMEOUT_MS;
+  *north = valid ? filtered_north_wind : 0;
+  *east = valid ? filtered_east_wind : 0;
+}
+
+bool Wind_ownship_projection(WindOwnshipProjection *projection)
+{
+  if (!projection || !nRF52_is_m1() || !wind_ownship_projection.sampled ||
+      (uint32_t)(millis() - wind_ownship_projection.timestamp) > 5500)
+    return false;
+  *projection = wind_ownship_projection;
+  return true;
+}
+#endif
 
 bool Wind_should_suppress_paraglider_alarm()
 {

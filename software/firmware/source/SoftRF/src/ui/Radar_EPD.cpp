@@ -117,11 +117,16 @@ static void EPD_Draw_Radar()
         break;
     }
 
+    bool m1_scale = false;
+#if defined(ARDUINO_ARCH_NRF52)
+    m1_scale = hw_info.model == SOFTRF_MODEL_HANDHELD &&
+               hw_info.display == DISPLAY_EPD_1_54;
+#endif
     if (ui->units == UNITS_METRIC || ui->units == UNITS_MIXED) {
       switch(EPD_zoom)
       {
       case ZOOM_LOWEST:
-        divider = 30000; /* 60 KM */
+        divider = m1_scale ? 10000 : 30000;
         break;
       case ZOOM_LOW:
         divider =  5000; /* 10 KM */
@@ -131,14 +136,14 @@ static void EPD_Draw_Radar()
         break;
       case ZOOM_MEDIUM:
       default:
-        divider =  2000;  /* 4 KM */
+        divider = m1_scale ? 2500 : 2000;
         break;
       }
     } else {
       switch(EPD_zoom)
       {
       case ZOOM_LOWEST:
-        divider = 27780;  /* 30 NM */
+        divider = m1_scale ? 9260 : 27780;
         break;
       case ZOOM_LOW:
         divider = 4630;  /*  5 NM */
@@ -379,12 +384,12 @@ static void EPD_Draw_Radar()
       display->setCursor(x, y);
 
       if (ui->units == UNITS_METRIC || ui->units == UNITS_MIXED) {
-        display->print(EPD_zoom == ZOOM_LOWEST ? "60" :
+        display->print(EPD_zoom == ZOOM_LOWEST ? (m1_scale ? "20" : "60") :
                        EPD_zoom == ZOOM_LOW    ? "10" :
-                       EPD_zoom == ZOOM_MEDIUM ? "4 " :
+                       EPD_zoom == ZOOM_MEDIUM ? (m1_scale ? "5 " : "4 ") :
                        EPD_zoom == ZOOM_HIGH   ? "2 " : "");
       } else {
-        display->print(EPD_zoom == ZOOM_LOWEST ? "30" :
+        display->print(EPD_zoom == ZOOM_LOWEST ? (m1_scale ? "10" : "30") :
                        EPD_zoom == ZOOM_LOW    ? "5 " :
                        EPD_zoom == ZOOM_MEDIUM ? "2 " :
                        EPD_zoom == ZOOM_HIGH   ? "1 " : "");
@@ -436,9 +441,9 @@ void EPD_radar_zoom()
   if (EPD_zoom < ZOOM_HIGH) EPD_zoom++;
 }
 
-void EPD_radar_unzoom()
+void EPD_radar_unzoom(bool wrap)
 {
-  if (EPD_zoom > ZOOM_LOWEST) EPD_zoom--; else EPD_zoom = ZOOM_HIGH;
+  if (EPD_zoom > ZOOM_LOWEST) EPD_zoom--; else if (wrap) EPD_zoom = ZOOM_HIGH;
 }
 
 #endif /* USE_EPAPER */

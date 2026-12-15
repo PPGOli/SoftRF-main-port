@@ -37,6 +37,8 @@
 #include "../system/SoC.h"
 #include "../driver/RF.h"
 #include "../driver/EEPROM.h"
+#include "M1BackupMigration.h"
+#include "M1Identity.h"
 #include "../driver/GNSS.h"
 #include "../driver/Baro.h"
 #include "../driver/LED.h"
@@ -44,9 +46,20 @@
 #include "../driver/EPD.h"
 #include "../driver/Battery.h"
 #include "../driver/Sound.h"
+#include "M1Settings.h"
+#include "M1SettingsRewrite.h"
+#include "M1SettingsTransaction.h"
 #include "../protocol/data/NMEA.h"
 #include "../protocol/data/GDL90.h"
 #include "../protocol/data/D1090.h"
+static_assert(RF_TX_POWER_FULL == 0 && RF_TX_POWER_LOW == 1 &&
+              RF_TX_POWER_OFF == 2, "M1 power mapping requires these RF values");
+static_assert(BUZZER_VOLUME_FULL == 0 && BUZZER_VOLUME_LOW == 1 &&
+              BUZZER_OFF == 2, "M1 volume mapping requires these sound values");
+static_assert(NMEA_OFF == 0 && NMEA_USB == 4 && NMEA_BLUETOOTH == 5,
+              "M1 output mapping requires these NMEA values");
+static_assert(VIEW_MODE_WIND == 6 && VIEW_MODE_CONF == 7,
+              "M1 view mapping requires these UI values");
 #if !defined(ARDUINO_ARCH_ZEPHYR)
 #include "../protocol/data/JSON.h"
 #endif /* ARDUINO_ARCH_ZEPHYR */
@@ -126,6 +139,56 @@ static struct rst_info reset_info = {
 static uint32_t bootCount __attribute__ ((section (".noinit")));
 
 static nRF52_board_id nRF52_board = NRF52_LILYGO_TECHO_REV_2; /* default */
+
+bool nRF52_is_m1()
+{
+  return nRF52_board == NRF52_ELECROW_TN_M1 &&
+         hw_info.model == SOFTRF_MODEL_HANDHELD;
+}
+
+volatile M1SettingsStatus m1_settings_status = {
+  M1_SETTINGS_UNAVAILABLE, true, false, M1_SETTINGS_ERROR_STORAGE
+};
+M1IdentitySettings m1_identity = {2, 0};
+uint32_t m1_ignore_id = 0;
+uint32_t m1_follow_id = 0;
+uint8_t m1_nmea_s_mask = 0;
+uint8_t m1_gn_to_gp = 0;
+uint8_t m1_nmea_out2 = 0;
+M1NMEASecondary m1_nmea2 = {};
+uint8_t m1_hrange = 27;
+uint8_t m1_vrange = 20;
+uint8_t m1_expire = 5;
+uint8_t m1_pflaa_cs = 1;
+char m1_fanet_name[33] = {};
+
+#if !defined(ARDUINO_ARCH_MBED) && !defined(ARDUINO_ARCH_ZEPHYR)
+static SemaphoreHandle_t m1_storage_radio_lock = NULL;
+#endif
+
+bool nRF52_m1_tx_inhibited()
+{
+  return nRF52_is_m1() && m1_settings_status.tx_inhibited;
+}
+
+bool nRF52_m1_tx_begin()
+{
+  if (!nRF52_is_m1()) return true;
+#if !defined(ARDUINO_ARCH_MBED) && !defined(ARDUINO_ARCH_ZEPHYR)
+  if (!m1_storage_radio_lock ||
+      xSemaphoreTake(m1_storage_radio_lock, 0) != pdTRUE) return false;
+  if (!m1_settings_status.tx_inhibited) return true;
+  xSemaphoreGive(m1_storage_radio_lock);
+#endif
+  return false;
+}
+
+void nRF52_m1_tx_end()
+{
+#if !defined(ARDUINO_ARCH_MBED) && !defined(ARDUINO_ARCH_ZEPHYR)
+  if (nRF52_is_m1()) xSemaphoreGive(m1_storage_radio_lock);
+#endif
+}
 static nRF52_display_id nRF52_display = EP_UNKNOWN;
 
 const char *nRF5x_Device_Manufacturer = SOFTRF_IDENT;
@@ -278,6 +341,7 @@ static SPIFlash_Device_t possible_devices[] = {
 
 // USB Mass Storage object
 Adafruit_USBD_MSC usb_msc;
+static volatile bool m1_msc_ready = false;
 
 // file system object from SdFat
 FatVolume fatfs;
@@ -439,9 +503,14 @@ uCDB<FatVolume, File32> ucdb(fatfs);
 // return number of copied bytes (must be multiple of block size)
 static int32_t nRF52_msc_read_cb (uint32_t lba, void* buffer, uint32_t bufsize)
 {
-  // Note: SPIFLash Bock API: readBlocks/writeBlocks/syncBlocks
-  // already include 4K sector caching internally. We don't need to cache it, yahhhh!!
-  return SPIFlash->readBlocks(lba, (uint8_t*) buffer, bufsize/512) ? bufsize : -1;
+  const bool m1 = nRF52_is_m1();
+  if (m1 && (!m1_storage_radio_lock ||
+             xSemaphoreTake(m1_storage_radio_lock, pdMS_TO_TICKS(2000)) != pdTRUE))
+    return -1;
+  bool read = (!m1 || m1_msc_ready) &&
+              SPIFlash->readBlocks(lba, (uint8_t*) buffer, bufsize/512);
+  if (m1) xSemaphoreGive(m1_storage_radio_lock);
+  return read ? bufsize : -1;
 }
 
 // Callback invoked when received WRITE10 command.
@@ -449,28 +518,57 @@ static int32_t nRF52_msc_read_cb (uint32_t lba, void* buffer, uint32_t bufsize)
 // return number of written bytes (must be multiple of block size)
 static int32_t nRF52_msc_write_cb (uint32_t lba, uint8_t* buffer, uint32_t bufsize)
 {
-  if (SOC_GPIO_LED_USBMSC != SOC_UNUSED_PIN) {
+  const bool m1 = nRF52_is_m1();
+  if (m1) {
+    if (!m1_storage_radio_lock ||
+        xSemaphoreTake(m1_storage_radio_lock, pdMS_TO_TICKS(2000)) != pdTRUE)
+      return -1;
+    if (!m1_msc_ready) {
+      xSemaphoreGive(m1_storage_radio_lock);
+      return -1;
+    }
+    // Any host write can change the file or its directory. Require a reboot
+    // and a fresh exclusive snapshot before trusting settings or EEPROM.
+    M1Settings_storage_changed(&m1_settings_status, &settings->txpower);
+  }
+  if (m1) {
+      digitalWrite(SOC_GPIO_LED_M1_RED, LOW);
+  } else if (SOC_GPIO_LED_USBMSC != SOC_UNUSED_PIN) {
       digitalWrite(SOC_GPIO_LED_USBMSC, LED_STATE_ON);
   }
 
   // Note: SPIFLash Bock API: readBlocks/writeBlocks/syncBlocks
   // already include 4K sector caching internally. We don't need to cache it, yahhhh!!
-  return SPIFlash->writeBlocks(lba, buffer, bufsize/512) ? bufsize : -1;
+  bool written = SPIFlash->writeBlocks(lba, buffer, bufsize/512);
+  if (!written && m1) digitalWrite(SOC_GPIO_LED_M1_RED, HIGH);
+  if (m1) xSemaphoreGive(m1_storage_radio_lock);
+  return written ? bufsize : -1;
 }
 
 // Callback invoked when WRITE10 command is completed (status received and accepted by host).
 // used to flush any pending cache.
 static void nRF52_msc_flush_cb (void)
 {
+  const bool m1 = nRF52_is_m1();
+  if (m1 && (!m1_storage_radio_lock ||
+             xSemaphoreTake(m1_storage_radio_lock, pdMS_TO_TICKS(2000)) != pdTRUE))
+    return;
+  if (m1 && !m1_msc_ready) {
+    xSemaphoreGive(m1_storage_radio_lock);
+    return;
+  }
   // sync with flash
   SPIFlash->syncBlocks();
 
   // clear file system's cache to force refresh
   fatfs.cacheClear();
 
-  if (SOC_GPIO_LED_USBMSC != SOC_UNUSED_PIN) {
+  if (m1) {
+      digitalWrite(SOC_GPIO_LED_M1_RED, HIGH);
+  } else if (SOC_GPIO_LED_USBMSC != SOC_UNUSED_PIN) {
       digitalWrite(SOC_GPIO_LED_USBMSC, 1-LED_STATE_ON);
   }
+  if (m1) xSemaphoreGive(m1_storage_radio_lock);
 }
 #endif /* ARDUINO_ARCH_MBED */
 
@@ -1027,7 +1125,7 @@ static void nRF52_setup()
         NRF_POWER->GPREGRET = DFU_MAGIC_SKIP;
 #if !defined(ARDUINO_ARCH_MBED) && !defined(ARDUINO_ARCH_ZEPHYR)
         pinMode(nRF52_board == NRF52_ELECROW_TN_M1 ?
-                SOC_GPIO_PIN_M1_BUTTON1 : SOC_GPIO_PIN_M3_BUTTON,
+                SOC_GPIO_PIN_M1_BUTTON2 : SOC_GPIO_PIN_M3_BUTTON,
                 INPUT_PULLUP_SENSE);
 #endif /* ARDUINO_ARCH_MBED */
         nRF52_system_off();
@@ -1762,14 +1860,14 @@ static void nRF52_setup()
           break;
       }
 
+      pinMode(SOC_GPIO_PIN_M1_VUSB_SEN, INPUT);
       digitalWrite(SOC_GPIO_LED_M1_RED_PWR, HIGH);
       pinMode(SOC_GPIO_LED_M1_RED_PWR,      OUTPUT);
 
-      pinMode(SOC_GPIO_LED_M1_RED,  OUTPUT);
+      digitalWrite(SOC_GPIO_LED_M1_RED, LOW);
+      pinMode(SOC_GPIO_LED_M1_RED, OUTPUT);
+      digitalWrite(SOC_GPIO_LED_M1_BLUE, HIGH);
       pinMode(SOC_GPIO_LED_M1_BLUE, OUTPUT);
-
-      digitalWrite(SOC_GPIO_LED_M1_RED,    LED_STATE_ON);
-      digitalWrite(SOC_GPIO_LED_M1_BLUE, 1-LED_STATE_ON);
 
       lmic_pins.nss  = SOC_GPIO_PIN_M1_SS;
       lmic_pins.rst  = SOC_GPIO_PIN_M1_RST;
@@ -2174,7 +2272,7 @@ static void nRF52_setup()
     usb_msc.setCapacity(SPIFlash->size()/512, 512);
 
     // MSC is ready for read/write
-    usb_msc.setUnitReady(true);
+    usb_msc.setUnitReady(!nRF52_is_m1());
 
     usb_msc.begin();
 
@@ -2823,6 +2921,10 @@ static void nRF52_loop()
         const char *msg_class_s = msg_class.as<char*>();
 
         if (!strcmp(msg_class_s,"SOFTRF")) {
+          if (nRF52_is_m1()) {
+            usb_web.println(F("ERROR: M1 settings are read-only."));
+            return;
+          }
           parseSettings  (root);
           parseUISettings(root);
 
@@ -3178,8 +3280,8 @@ static void nRF52_fini(int reason)
           break;
       }
 
-      digitalWrite(SOC_GPIO_LED_M1_RED,  1-LED_STATE_ON);
-      digitalWrite(SOC_GPIO_LED_M1_BLUE, 1-LED_STATE_ON);
+      digitalWrite(SOC_GPIO_LED_M1_RED, HIGH);
+      digitalWrite(SOC_GPIO_LED_M1_BLUE, HIGH);
 
       pinMode(SOC_GPIO_LED_M1_RED,       INPUT);
       pinMode(SOC_GPIO_LED_M1_BLUE,      INPUT);
@@ -3471,7 +3573,7 @@ static void nRF52_fini(int reason)
       break;
 
     case NRF52_ELECROW_TN_M1:
-      mode_button_pin = SOC_GPIO_PIN_M1_BUTTON1;
+      mode_button_pin = SOC_GPIO_PIN_M1_BUTTON2;
       break;
 
     case NRF52_ELECROW_TN_M3:
@@ -3513,6 +3615,7 @@ static void nRF52_fini(int reason)
 
   // pinMode(SOC_GPIO_PIN_PAD,    INPUT);
   pinMode(mode_button_pin, nRF52_board == NRF52_LILYGO_TECHO_REV_1 ? INPUT_PULLUP   :
+                           nRF52_board == NRF52_ELECROW_TN_M1      ? INPUT_PULLUP   :
                            nRF52_board == NRF52_SEEED_T1000E       ? INPUT_PULLDOWN :
                            nRF52_board == NRF52_SEEED_X1           ? INPUT_PULLDOWN :
                            nRF52_board == NRF52_ELECROW_TN_M6      ? INPUT_PULLUP   :
@@ -3632,6 +3735,7 @@ static uint32_t nRF52_getChipId()
 #if !defined(SOFTRF_ADDRESS)
   uint32_t id = DEVICE_ID_LOW;
 
+  if (nRF52_is_m1()) return M1Identity_device_id(id);
   return DevID_Mapper(id);
 #else
   return (SOFTRF_ADDRESS & 0xFFFFFFFFU );
@@ -3789,6 +3893,7 @@ static void nRF52_WiFi_transmit_UDP(int port, byte *buf, size_t size)
 static bool nRF52_EEPROM_begin(size_t size)
 {
 #if !defined(EXCLUDE_EEPROM)
+  if (nRF52_is_m1() && !nRF52_m1_softdevice_disabled()) return false;
   if (size > EEPROM.length()) {
     return false;
   }
@@ -3797,6 +3902,883 @@ static bool nRF52_EEPROM_begin(size_t size)
 #endif /* EXCLUDE_EEPROM */
 
   return true;
+}
+
+bool nRF52_m1_eeprom_writes_allowed()
+{
+  // A host can create settings.txt at any time after MSC is exposed.
+  return !nRF52_is_m1();
+}
+
+static void nRF52_UI_defaults()
+{
+  ui->adapter      = 0;
+  ui->connection   = 0;
+  ui->units        = UNITS_METRIC;
+  ui->zoom         = ZOOM_MEDIUM;
+  ui->protocol     = PROTOCOL_NMEA;
+  ui->baudrate     = 0;
+  strcpy(ui->server, "");
+  strcpy(ui->key,    "");
+  ui->rotate       = ROTATE_0;
+  ui->orientation  = DIRECTION_TRACK_UP;
+  ui->adb          = DB_OGN;
+  ui->idpref       = ID_TYPE;
+  ui->vmode        = VIEW_MODE_STATUS;
+  ui->voice        = nRF52_board == NRF52_LILYGO_TECHO_CARD ? VOICE_1 : VOICE_OFF;
+  ui->aghost       = ANTI_GHOSTING_OFF;
+  ui->filter       = TRAFFIC_FILTER_OFF;
+  ui->power_save   = 0;
+  ui->team         = 0;
+}
+
+#if !defined(ARDUINO_ARCH_MBED) && !defined(ARDUINO_ARCH_ZEPHYR)
+static int nRF52_m1_read_byte(void *context)
+{
+  File32 *file = (File32 *)context;
+  uint8_t c;
+  int n = file->read(&c, 1);
+  if ((file->curPosition() & 1023u) == 0 && nrf_wdt_started(NRF_WDT))
+    Watchdog.reset();
+  return n == 1 ? c : n == 0 ? -1 : -2;
+}
+
+// Prove absence using both the long-name iterator and a raw directory scan.
+// The latter catches iterator failures that otherwise look like end-of-directory.
+static int nRF52_m1_find_file()
+{
+  if (!nRF52_has_spiflash || !FATFS_is_mounted) return -1;
+  File32 root = fatfs.open("/", O_RDONLY);
+  return M1Settings_scan_root<DirFat_t>(root);
+}
+#endif
+
+static M1SettingsEffective nRF52_m1_effective()
+{
+  M1SettingsEffective effective = {
+    settings->mode, settings->rf_protocol, settings->alt_rf_protocol,
+    settings->flr_adsl, settings->band, settings->aircraft_type,
+    settings->alarm, settings->txpower, settings->volume, settings->pointer,
+    settings->nmea_out, settings->stealth, settings->no_track,
+    settings->freq_corr, ui->units, ui->zoom, ui->rotate, ui->orientation,
+    ui->adb, ui->idpref, ui->aghost, ui->team,
+    settings->nmea_g, settings->nmea_p, settings->nmea_l, m1_nmea_s_mask,
+    m1_identity, ui->vmode, settings->gdl90, settings->d1090,
+    settings->power_save, m1_ignore_id, m1_follow_id
+  };
+  effective.nmea_out2 = m1_nmea_out2;
+  effective.nmea2 = m1_nmea2;
+  effective.gn_to_gp = m1_gn_to_gp;
+  effective.hrange = m1_hrange;
+  effective.vrange = m1_vrange;
+  effective.expire = m1_expire;
+  effective.pflaa_cs = m1_pflaa_cs;
+  memcpy(effective.fanet_name, m1_fanet_name, sizeof(effective.fanet_name));
+  return effective;
+}
+
+static void nRF52_m1_set_effective(const M1SettingsEffective &effective,
+                                   settings_t *target, ui_settings_t *target_ui,
+                                   M1IdentitySettings *identity,
+                                   uint32_t *ignore_id, uint32_t *follow_id,
+                                   uint8_t *sensor_mask, M1NMEASecondary *secondary)
+{
+  target->mode = effective.mode;
+  target->rf_protocol = effective.protocol;
+  target->alt_rf_protocol = effective.alternate;
+  target->flr_adsl = effective.combined;
+  target->band = effective.band;
+  target->aircraft_type = effective.aircraft;
+  target->alarm = effective.alarm;
+  target->txpower = effective.txpower;
+  target->volume = effective.volume;
+  target->pointer = effective.pointer;
+  target->nmea_out = effective.nmea_out;
+  target->stealth = effective.stealth;
+  target->no_track = effective.no_track;
+  target->freq_corr = effective.frequency_correction;
+  target_ui->units = effective.units;
+  target_ui->zoom = effective.zoom;
+  target_ui->rotate = effective.rotate;
+  target_ui->orientation = effective.orientation;
+  target_ui->adb = effective.adb;
+  target_ui->idpref = effective.idpref;
+  target_ui->aghost = effective.antighost;
+  target_ui->team = effective.team;
+  target_ui->vmode = effective.viewmode;
+  target->nmea_g = effective.nmea_g;
+  target->nmea_p = effective.nmea_p;
+  target->nmea_l = effective.nmea_l;
+  target->nmea_s = effective.nmea_s != 0;
+  *sensor_mask = effective.nmea_s;
+  *secondary = effective.nmea2;
+  target->gdl90 = effective.gdl90;
+  target->d1090 = effective.d1090;
+  target->power_save = effective.power_save;
+  *identity = effective.identity;
+  *ignore_id = effective.ignore_id;
+  *follow_id = effective.follow_id;
+  m1_nmea_out2 = effective.nmea_out2;
+  m1_gn_to_gp = effective.gn_to_gp;
+  m1_hrange = effective.hrange;
+  m1_vrange = effective.vrange;
+  m1_expire = effective.expire;
+  m1_pflaa_cs = effective.pflaa_cs;
+  memcpy(m1_fanet_name, effective.fanet_name, sizeof(m1_fanet_name));
+}
+
+#if !defined(EXCLUDE_EEPROM) && !defined(ARDUINO_ARCH_MBED) && !defined(ARDUINO_ARCH_ZEPHYR)
+struct M1BackupPayload {
+  settings_t settings;
+  ui_settings_t ui;
+  M1IdentitySettings identity;
+} __attribute__((packed));
+
+struct M1BackupPayloadV2 {
+  uint32_t version;
+  M1BackupPayload legacy;
+  uint32_t ignore_id;
+  uint32_t follow_id;
+  uint8_t sensor_mask, sensor_marker;
+  uint8_t reserved[58];
+} __attribute__((packed));
+
+static uint8_t nRF52_m1_backup_read(void *, size_t index)
+{
+  return NVRAM.read(index);
+}
+
+static bool nRF52_m1_backup_write(void *, size_t index, uint8_t value)
+{
+  return NVRAM.write(index, value);
+}
+
+static M1BackupIO nRF52_m1_backup_io()
+{
+  M1BackupIO io = {NULL, nRF52_m1_backup_read, nRF52_m1_backup_write, NVRAM.length()};
+  return io;
+}
+
+// Keep the fork's existing 768-byte EEPROM block intact.
+static const size_t M1_BACKUP_BASE = 768;
+static const size_t M1_BACKUP_MARKER = 1023;
+static const size_t M1_BACKUP_V2_BASE = 1024;
+static const uint32_t M1_BACKUP_VERSION = 2;
+static_assert(M1_BACKUP_BASE + 2 * (sizeof(M1BackupPayload) + 12) <=
+              M1_BACKUP_MARKER, "M1 legacy backup overlaps migration marker");
+static_assert(M1_BACKUP_V2_BASE + 2 * (sizeof(M1BackupPayloadV2) + 12) <= 3072,
+              "M1 versioned backup exceeds NVRAM");
+
+static bool nRF52_m1_backup_v2_valid(const M1BackupPayloadV2 &payload)
+{
+  uint8_t mask;
+  uint8_t gn_to_gp;
+  if (!M1NMEA_talker_restore(payload.reserved[43], payload.reserved[44],
+                            &gn_to_gp)) return false;
+  if (!M1NMEA_sensor_restore(payload.sensor_marker, payload.sensor_mask,
+                             payload.legacy.settings.nmea_s, &mask))
+    return false;
+  M1NMEASecondary secondary = {};
+  if (!M1NMEA_secondary_restore(payload.reserved[42], payload.reserved[39],
+                                payload.reserved[40], payload.reserved[41],
+                                &secondary)) return false;
+  return payload.reserved[3] == 0 ||
+         (payload.reserved[3] == 0xa5 &&
+          M1Settings_output_destination(payload.reserved[0]) &&
+          payload.reserved[4] >= 1 && payload.reserved[4] <= 30 &&
+          payload.reserved[5] <= 1 &&
+          memchr(payload.reserved + 6, '\0', 33));
+}
+
+static bool nRF52_m1_backup_save_payload(const settings_t &saved_settings,
+                                         const ui_settings_t &saved_ui,
+                                         const M1IdentitySettings &saved_identity,
+                                         uint32_t saved_ignore_id,
+                                         uint32_t saved_follow_id,
+                                         uint8_t saved_sensor_mask,
+                                         M1NMEASecondary saved_secondary,
+                                         uint8_t saved_nmea_out2,
+                                         uint8_t saved_hrange,
+                                         uint8_t saved_vrange,
+                                         uint8_t saved_expire,
+                                         uint8_t saved_pflaa_cs,
+                                         uint8_t saved_gn_to_gp,
+                                         const char *saved_fanet_name)
+{
+  if (!nRF52_m1_softdevice_disabled()) return false;
+  M1BackupPayload legacy;
+  M1BackupPayloadV2 previous;
+  M1BackupIO io = nRF52_m1_backup_io();
+  M1BackupMigrationResult status = M1BackupMigration_load_versioned(
+      io, M1_BACKUP_BASE, M1_BACKUP_MARKER, M1_BACKUP_V2_BASE,
+      M1_BACKUP_VERSION, &legacy, &previous);
+  if (status == M1_BACKUP_UNSAFE ||
+      (status == M1_BACKUP_CURRENT && !nRF52_m1_backup_v2_valid(previous)) ||
+      !M1NMEA_sensor_valid(saved_sensor_mask) ||
+      !M1NMEA_secondary_valid(saved_secondary) ||
+      !M1Settings_output_destination(saved_nmea_out2) ||
+      saved_expire < 1 || saved_expire > 30 || saved_pflaa_cs > 1 ||
+      saved_gn_to_gp > 1 ||
+      !saved_fanet_name || strnlen(saved_fanet_name, 33) >= 33 ||
+      (bool)saved_settings.nmea_s != (saved_sensor_mask != 0))
+    return false;
+  M1BackupPayloadV2 payload = {};
+  payload.version = M1_BACKUP_VERSION;
+  payload.legacy.settings = saved_settings;
+  payload.legacy.ui = saved_ui;
+  payload.legacy.identity = saved_identity;
+  payload.ignore_id = saved_ignore_id;
+  payload.follow_id = saved_follow_id;
+  payload.sensor_mask = saved_sensor_mask;
+  payload.sensor_marker = M1_NMEA_SENSOR_MARKER;
+  payload.reserved[0] = saved_nmea_out2;
+  payload.reserved[1] = saved_hrange;
+  payload.reserved[2] = saved_vrange;
+  payload.reserved[3] = 0xa5;
+  payload.reserved[4] = saved_expire;
+  payload.reserved[5] = saved_pflaa_cs;
+  memcpy(payload.reserved + 6, saved_fanet_name,
+         strlen(saved_fanet_name) + 1);
+  payload.reserved[39] = saved_secondary.gnss;
+  payload.reserved[40] = saved_secondary.traffic;
+  payload.reserved[41] = saved_secondary.sensor;
+  payload.reserved[42] = 0xa5;
+  payload.reserved[43] = 0xa5;
+  payload.reserved[44] = saved_gn_to_gp;
+  return M1BackupMigration_save_versioned<M1BackupPayload>(
+      io, M1_BACKUP_BASE, M1_BACKUP_MARKER,
+      M1_BACKUP_V2_BASE, M1_BACKUP_VERSION, payload);
+}
+
+static bool nRF52_m1_backup_save()
+{
+  return nRF52_m1_backup_save_payload(*settings, *ui, m1_identity, m1_ignore_id,
+                                     m1_follow_id, m1_nmea_s_mask, m1_nmea2,
+                                     m1_nmea_out2, m1_hrange, m1_vrange,
+                                     m1_expire, m1_pflaa_cs, m1_gn_to_gp,
+                                     m1_fanet_name);
+}
+
+static M1BackupMigrationResult nRF52_m1_backup_load()
+{
+  M1BackupPayload legacy;
+  M1BackupPayloadV2 current;
+  M1BackupMigrationResult status = M1BackupMigration_load_versioned(
+      nRF52_m1_backup_io(), M1_BACKUP_BASE, M1_BACKUP_MARKER, M1_BACKUP_V2_BASE,
+      M1_BACKUP_VERSION, &legacy, &current);
+  if (status == M1_BACKUP_MISSING || status == M1_BACKUP_UNSAFE) return status;
+  if (status == M1_BACKUP_CURRENT) {
+    if (!nRF52_m1_backup_v2_valid(current)) return M1_BACKUP_UNSAFE;
+    legacy = current.legacy;
+  }
+  settings_t previous_settings = *settings;
+  ui_settings_t previous_ui = *ui;
+  M1IdentitySettings previous_identity = m1_identity;
+  uint32_t previous_ignore_id = m1_ignore_id;
+  uint32_t previous_follow_id = m1_follow_id;
+  uint8_t previous_sensor_mask = m1_nmea_s_mask;
+  M1NMEASecondary previous_secondary = m1_nmea2;
+  uint8_t previous_nmea_out2 = m1_nmea_out2;
+  uint8_t previous_hrange = m1_hrange, previous_vrange = m1_vrange;
+  uint8_t previous_expire = m1_expire, previous_pflaa_cs = m1_pflaa_cs;
+  uint8_t previous_gn_to_gp = m1_gn_to_gp;
+  char previous_fanet_name[sizeof(m1_fanet_name)];
+  memcpy(previous_fanet_name, m1_fanet_name, sizeof(previous_fanet_name));
+  *settings = legacy.settings;
+  *ui = legacy.ui;
+  m1_identity = legacy.identity;
+  m1_ignore_id = status == M1_BACKUP_CURRENT ? current.ignore_id : 0;
+  m1_follow_id = status == M1_BACKUP_CURRENT ? current.follow_id : 0;
+  if (status == M1_BACKUP_CURRENT) {
+    M1NMEA_talker_restore(current.reserved[43], current.reserved[44],
+                          &m1_gn_to_gp);
+    M1NMEA_secondary_restore(current.reserved[42], current.reserved[39],
+                             current.reserved[40], current.reserved[41],
+                             &m1_nmea2);
+    M1NMEA_sensor_restore(current.sensor_marker, current.sensor_mask,
+                         settings->nmea_s, &m1_nmea_s_mask);
+    if (current.reserved[3] == 0xa5) {
+      m1_nmea_out2 = current.reserved[0];
+      m1_hrange = current.reserved[1];
+      m1_vrange = current.reserved[2];
+      m1_expire = current.reserved[4];
+      m1_pflaa_cs = current.reserved[5];
+      memcpy(m1_fanet_name, current.reserved + 6, sizeof(m1_fanet_name));
+    } else {
+      m1_nmea2 = {};
+      m1_nmea_out2 = 0;
+      m1_hrange = 27;
+      m1_vrange = 20;
+      m1_expire = 5;
+      m1_pflaa_cs = 1;
+      m1_fanet_name[0] = '\0';
+    }
+  } else {
+    m1_gn_to_gp = 0;
+    m1_nmea_s_mask = settings->nmea_s ? M1_NMEA_SENSOR_SUPPORTED : 0;
+    m1_nmea_out2 = 0;
+    m1_hrange = 27;
+    m1_vrange = 20;
+    m1_expire = 5;
+    m1_pflaa_cs = 1;
+    m1_fanet_name[0] = '\0';
+  }
+  if (M1Settings_runtime_valid(nRF52_m1_effective())) return status;
+  *settings = previous_settings;
+  *ui = previous_ui;
+  m1_identity = previous_identity;
+  m1_ignore_id = previous_ignore_id;
+  m1_follow_id = previous_follow_id;
+  m1_nmea_s_mask = previous_sensor_mask;
+  m1_nmea2 = previous_secondary;
+  m1_nmea_out2 = previous_nmea_out2;
+  m1_hrange = previous_hrange;
+  m1_vrange = previous_vrange;
+  m1_expire = previous_expire;
+  m1_pflaa_cs = previous_pflaa_cs;
+  m1_gn_to_gp = previous_gn_to_gp;
+  memcpy(m1_fanet_name, previous_fanet_name, sizeof(m1_fanet_name));
+  return M1_BACKUP_UNSAFE;
+}
+
+static bool nRF52_m1_fork_eeprom_load()
+{
+  M1SettingsDocument document;
+  if (!M1Settings_read_fork_eeprom(&document, nRF52_m1_backup_read, NULL,
+                                   NVRAM.length())) return false;
+  settings_t previous_settings = *settings;
+  ui_settings_t previous_ui = *ui;
+  M1IdentitySettings previous_identity = m1_identity;
+  uint32_t previous_ignore_id = m1_ignore_id;
+  uint32_t previous_follow_id = m1_follow_id;
+  uint8_t previous_sensor_mask = m1_nmea_s_mask;
+  M1NMEASecondary previous_secondary = m1_nmea2;
+  uint8_t previous_nmea_out2 = m1_nmea_out2;
+  uint8_t previous_hrange = m1_hrange, previous_vrange = m1_vrange;
+  uint8_t previous_expire = m1_expire, previous_pflaa_cs = m1_pflaa_cs;
+  uint8_t previous_gn_to_gp = m1_gn_to_gp;
+  char previous_fanet_name[sizeof(m1_fanet_name)];
+  memcpy(previous_fanet_name, m1_fanet_name, sizeof(previous_fanet_name));
+  EEPROM_defaults();
+  nRF52_UI_defaults();
+  m1_identity = {2, 0};
+  m1_ignore_id = 0;
+  m1_follow_id = 0;
+  m1_nmea_s_mask = settings->nmea_s ? M1_NMEA_SENSOR_SUPPORTED : 0;
+  m1_nmea_out2 = 0;
+  m1_nmea2 = {};
+  m1_gn_to_gp = 0;
+  m1_hrange = 27;
+  m1_vrange = 20;
+  m1_expire = 5;
+  m1_pflaa_cs = 1;
+  m1_fanet_name[0] = '\0';
+  M1SettingsEffective effective = nRF52_m1_effective();
+  bool unsupported;
+  bool valid = M1Settings_apply(&document, &effective, &unsupported);
+  if (valid) {
+    nRF52_m1_set_effective(effective, settings, ui, &m1_identity, &m1_ignore_id,
+                           &m1_follow_id, &m1_nmea_s_mask, &m1_nmea2);
+    Serial.println(F("M1 settings imported from fork EEPROM."));
+    return true;
+  }
+  *settings = previous_settings;
+  *ui = previous_ui;
+  m1_identity = previous_identity;
+  m1_ignore_id = previous_ignore_id;
+  m1_follow_id = previous_follow_id;
+  m1_nmea_s_mask = previous_sensor_mask;
+  m1_nmea2 = previous_secondary;
+  m1_nmea_out2 = previous_nmea_out2;
+  m1_hrange = previous_hrange;
+  m1_vrange = previous_vrange;
+  m1_expire = previous_expire;
+  m1_pflaa_cs = previous_pflaa_cs;
+  m1_gn_to_gp = previous_gn_to_gp;
+  memcpy(m1_fanet_name, previous_fanet_name, sizeof(m1_fanet_name));
+  Serial.println(F("WARNING: fork EEPROM settings are invalid or unsupported."));
+  return false;
+}
+#endif
+
+static bool nRF52_m1_eeprom_writable()
+{
+#if !defined(EXCLUDE_EEPROM) && !defined(ARDUINO_ARCH_MBED) && !defined(ARDUINO_ARCH_ZEPHYR)
+  return nRF52_is_m1() && !nRF52_has_spiflash && m1_storage_radio_lock &&
+         m1_settings_status.source == M1_SETTINGS_EEPROM &&
+         m1_settings_status.error == M1_SETTINGS_ERROR_NONE &&
+         !m1_settings_status.tx_inhibited;
+#else
+  return false;
+#endif
+}
+
+#if !defined(ARDUINO_ARCH_MBED) && !defined(ARDUINO_ARCH_ZEPHYR)
+static bool nRF52_m1_usb_disconnected(bool *disconnected);
+#endif
+
+bool nRF52_m1_config_writable()
+{
+#if !defined(ARDUINO_ARCH_MBED) && !defined(ARDUINO_ARCH_ZEPHYR)
+  if (nRF52_m1_eeprom_writable()) return true;
+  bool disconnected = false;
+  return nRF52_is_m1() && nRF52_has_spiflash && m1_storage_radio_lock &&
+         m1_settings_status.source == M1_SETTINGS_FILE &&
+         m1_settings_status.error == M1_SETTINGS_ERROR_NONE &&
+         !m1_settings_status.tx_inhibited &&
+         nRF52_m1_usb_disconnected(&disconnected) && disconnected;
+#else
+  return false;
+#endif
+}
+
+bool nRF52_m1_config_read(M1SettingsEffective *effective)
+{
+  if (!effective || !nRF52_m1_config_writable()) return false;
+  *effective = nRF52_m1_effective();
+  return M1Settings_runtime_valid(*effective);
+}
+
+bool nRF52_m1_softdevice_disabled()
+{
+#if !defined(ARDUINO_ARCH_MBED) && !defined(ARDUINO_ARCH_ZEPHYR)
+  uint8_t enabled = 1;
+  uint32_t status = sd_softdevice_is_enabled(&enabled);
+  if (status != NRF_SUCCESS || enabled) {
+    Serial.print(F("ERROR: cannot access M1 EEPROM, SoftDevice status="));
+    Serial.print(status);
+    Serial.print(F(" enabled="));
+    Serial.println(enabled);
+    return false;
+  }
+  return true;
+#else
+  return false;
+#endif
+}
+
+bool nRF52_m1_config_save(const M1SettingsEffective &effective)
+{
+#if !defined(EXCLUDE_EEPROM) && !defined(ARDUINO_ARCH_MBED) && !defined(ARDUINO_ARCH_ZEPHYR)
+  if (!nRF52_m1_eeprom_writable() || !M1Settings_runtime_valid(effective) ||
+      !nRF52_m1_softdevice_disabled())
+    return false;
+  if (xSemaphoreTake(m1_storage_radio_lock, pdMS_TO_TICKS(2000)) != pdTRUE)
+    return false;
+  settings_t next_settings = *settings;
+  ui_settings_t next_ui = *ui;
+  M1IdentitySettings next_identity = m1_identity;
+  uint32_t next_ignore_id = m1_ignore_id;
+  uint32_t next_follow_id = m1_follow_id;
+  uint8_t next_sensor_mask = m1_nmea_s_mask;
+  M1NMEASecondary next_secondary = m1_nmea2;
+  uint8_t previous_out2 = m1_nmea_out2;
+  uint8_t previous_hrange = m1_hrange, previous_vrange = m1_vrange;
+  uint8_t previous_expire = m1_expire, previous_pflaa_cs = m1_pflaa_cs;
+  uint8_t previous_gn_to_gp = m1_gn_to_gp;
+  char previous_fanet_name[sizeof(m1_fanet_name)];
+  memcpy(previous_fanet_name, m1_fanet_name, sizeof(previous_fanet_name));
+  nRF52_m1_set_effective(effective, &next_settings, &next_ui, &next_identity,
+                         &next_ignore_id, &next_follow_id, &next_sensor_mask,
+                         &next_secondary);
+  m1_nmea_out2 = previous_out2;
+  m1_hrange = previous_hrange;
+  m1_vrange = previous_vrange;
+  m1_expire = previous_expire;
+  m1_pflaa_cs = previous_pflaa_cs;
+  m1_gn_to_gp = previous_gn_to_gp;
+  memcpy(m1_fanet_name, previous_fanet_name, sizeof(m1_fanet_name));
+  bool saved = nRF52_m1_backup_save_payload(next_settings, next_ui, next_identity,
+                                            next_ignore_id, next_follow_id,
+                                            next_sensor_mask, next_secondary,
+                                            effective.nmea_out2,
+                                            effective.hrange, effective.vrange,
+                                            effective.expire, effective.pflaa_cs,
+                                            effective.gn_to_gp,
+                                            effective.fanet_name);
+  if (!saved) {
+    m1_settings_status.tx_inhibited = true;
+    m1_settings_status.error = M1_SETTINGS_ERROR_STORAGE;
+    settings->txpower = RF_TX_POWER_OFF;
+    Serial.println(F("ERROR: M1 EEPROM save not confirmed; TX inhibited."));
+  } else {
+    m1_settings_status.tx_inhibited = true;
+    settings->txpower = RF_TX_POWER_OFF;
+  }
+  xSemaphoreGive(m1_storage_radio_lock);
+  return saved;
+#else
+  (void)effective;
+  return false;
+#endif
+}
+
+#if !defined(ARDUINO_ARCH_MBED) && !defined(ARDUINO_ARCH_ZEPHYR)
+static int nRF52_m1_find_named_file(const char *name)
+{
+  File32 root = fatfs.open("/", O_RDONLY);
+  return M1Settings_scan_root_name<DirFat_t>(root, name);
+}
+
+static bool nRF52_m1_usb_disconnected(bool *disconnected)
+{
+  uint8_t enabled = 0;
+  uint32_t status = 0;
+  if (!disconnected || sd_softdevice_is_enabled(&enabled) != NRF_SUCCESS)
+    return false;
+  if (enabled) {
+    if (sd_power_usbregstatus_get(&status) != NRF_SUCCESS) return false;
+  } else {
+    status = NRF_POWER->USBREGSTATUS;
+  }
+  *disconnected = (status & POWER_USBREGSTATUS_VBUSDETECT_Msk) == 0;
+  return true;
+}
+
+static bool nRF52_m1_file_write(void *context, const char *data, size_t size)
+{
+  File32 *file = static_cast<File32 *>(context);
+  return file->write((const uint8_t *)data, size) == size && !file->getWriteError();
+}
+
+static bool nRF52_m1_file_compare(void *context, const char *data, size_t size)
+{
+  File32 *file = static_cast<File32 *>(context);
+  for (size_t i = 0; i < size; ++i) {
+    int byte = nRF52_m1_read_byte(file);
+    if (byte < 0 || byte != (uint8_t)data[i]) return false;
+  }
+  return true;
+}
+
+struct M1FileTransaction {
+  const M1SettingsEffective &effective;
+  const M1SettingsValues &changes;
+
+  bool flush()
+  {
+    return fatfs.cacheClear() && SPIFlash->syncBlocks();
+  }
+
+  bool create_candidate()
+  {
+    File32 source = fatfs.open("/settings.txt", O_RDONLY);
+    if (!source || !source.isFile()) return false;
+    File32 candidate = fatfs.open("/m1edit.tmp", O_WRONLY | O_CREAT | O_EXCL);
+    if (!candidate || !candidate.isFile()) return false;
+    bool ok = M1Settings_rewrite(nRF52_m1_read_byte, &source,
+                                 nRF52_m1_file_write, &candidate, changes);
+    bool closed_source = source.close();
+    bool closed_candidate = candidate.close();
+    return ok && closed_source && closed_candidate && flush();
+  }
+
+  bool verify(const char *source_name, const char *candidate_name)
+  {
+    if (!flush()) return false;
+    File32 source = fatfs.open(source_name, O_RDONLY);
+    File32 candidate = fatfs.open(candidate_name, O_RDONLY);
+    if (!source || !source.isFile() || !candidate || !candidate.isFile())
+      return false;
+    bool same = M1Settings_rewrite(nRF52_m1_read_byte, &source,
+                                   nRF52_m1_file_compare, &candidate, changes) &&
+                nRF52_m1_read_byte(&candidate) == -1;
+    bool closed_source = source.close();
+    bool closed_candidate = candidate.close();
+    if (!same || !closed_source || !closed_candidate) return false;
+    candidate = fatfs.open(candidate_name, O_RDONLY);
+    if (!candidate || !candidate.isFile()) return false;
+    M1SettingsDocument document;
+    bool parsed = M1Settings_read_document(&document, nRF52_m1_read_byte,
+                                           &candidate) == M1_SETTINGS_READ_OK;
+    bool closed = candidate.close();
+    if (!parsed || !closed) return false;
+    M1SettingsEffective checked = effective;
+    bool unsupported = false;
+    if (!M1Settings_apply(&document, &checked, &unsupported)) return false;
+    for (unsigned i = 0; i < M1_KEY_COUNT; ++i) {
+      M1SettingKey key = (M1SettingKey)i;
+      if (M1Settings_has(&changes, key) &&
+          (!M1Settings_has(&document.values, key) ||
+           document.values.values[key] != changes.values[key])) return false;
+    }
+    return true;
+  }
+
+  bool verify_candidate() { return verify("/settings.txt", "/m1edit.tmp"); }
+  bool backup_original() {
+    return fatfs.rename("/settings.txt", "/m1edit.bak") && flush();
+  }
+  bool install_candidate() {
+    return fatfs.rename("/m1edit.tmp", "/settings.txt") && flush();
+  }
+  bool verify_installed() { return verify("/m1edit.bak", "/settings.txt"); }
+  bool remove_backup() { return fatfs.remove("/m1edit.bak") && flush(); }
+};
+#endif
+
+bool nRF52_m1_editor_read(M1SettingsEffective *effective)
+{
+#if !defined(ARDUINO_ARCH_MBED) && !defined(ARDUINO_ARCH_ZEPHYR)
+  if (!effective || !nRF52_is_m1() || !m1_storage_radio_lock ||
+      xSemaphoreTake(m1_storage_radio_lock, pdMS_TO_TICKS(2000)) != pdTRUE)
+    return false;
+  bool available = !m1_settings_status.tx_inhibited &&
+                   m1_settings_status.error == M1_SETTINGS_ERROR_NONE &&
+                   (m1_settings_status.source == M1_SETTINGS_FILE ||
+                    nRF52_m1_eeprom_writable());
+  if (available) {
+    *effective = nRF52_m1_effective();
+    available = M1Settings_runtime_valid(*effective);
+  }
+  xSemaphoreGive(m1_storage_radio_lock);
+  return available;
+#else
+  (void)effective;
+  return false;
+#endif
+}
+
+M1EditorSaveResult nRF52_m1_editor_save(const M1SettingsEffective &effective,
+                                        const M1SettingsValues &changes)
+{
+#if !defined(ARDUINO_ARCH_MBED) && !defined(ARDUINO_ARCH_ZEPHYR)
+  if (!M1Settings_runtime_valid(effective)) return M1_EDITOR_SAVE_INVALID;
+  if (nRF52_m1_eeprom_writable()) {
+    SoC->WDT_fini();
+    if (SoC->Bluetooth_ops) SoC->Bluetooth_ops->fini();
+    bool saved = nRF52_m1_config_save(effective);
+    if (saved) {
+      SoC->reset();
+      return M1_EDITOR_SAVE_OK;
+    }
+    if (SoC->Bluetooth_ops) SoC->Bluetooth_ops->setup();
+    return M1_EDITOR_SAVE_STORAGE_ERROR;
+  }
+  if (!nRF52_is_m1() || !m1_storage_radio_lock ||
+      xSemaphoreTake(m1_storage_radio_lock, pdMS_TO_TICKS(2000)) != pdTRUE)
+    return M1_EDITOR_SAVE_STORAGE_ERROR;
+  M1EditorSaveResult result = M1_EDITOR_SAVE_STORAGE_ERROR;
+  if (m1_settings_status.source == M1_SETTINGS_FILE &&
+      !m1_settings_status.tx_inhibited &&
+      m1_settings_status.error == M1_SETTINGS_ERROR_NONE) {
+    bool disconnected = false;
+    if (!nRF52_m1_usb_disconnected(&disconnected)) {
+      Serial.println(F("ERROR: cannot determine M1 USB power status."));
+    } else if (!disconnected) {
+      result = M1_EDITOR_SAVE_USB_CONNECTED;
+    } else {
+      m1_msc_ready = false;
+      usb_msc.setUnitReady(false);
+      bool detached = USBDevice.detach();
+      if (detached && nRF52_m1_usb_disconnected(&disconnected) && disconnected) {
+        m1_settings_status.tx_inhibited = true;
+        m1_settings_status.error = M1_SETTINGS_ERROR_STORAGE;
+        settings->txpower = RF_TX_POWER_OFF;
+        int temp = nRF52_m1_find_named_file("m1edit.tmp");
+        int backup = nRF52_m1_find_named_file("m1edit.bak");
+        if (temp == 0 && backup == 0) {
+          M1FileTransaction transaction = {effective, changes};
+          if (M1Settings_commit(transaction)) result = M1_EDITOR_SAVE_OK;
+        }
+      }
+    }
+  }
+  if (result == M1_EDITOR_SAVE_STORAGE_ERROR)
+    Serial.println(F("ERROR: M1 settings save not confirmed; inspect m1edit files."));
+  xSemaphoreGive(m1_storage_radio_lock);
+  return result;
+#else
+  (void)effective;
+  (void)changes;
+  return M1_EDITOR_SAVE_STORAGE_ERROR;
+#endif
+}
+
+static void nRF52_m1_load_settings(int cmd)
+{
+  if (!nRF52_is_m1()) return;
+  m1_nmea_s_mask = settings->nmea_s ? M1_NMEA_SENSOR_SUPPORTED : 0;
+#if !defined(ARDUINO_ARCH_MBED) && !defined(ARDUINO_ARCH_ZEPHYR)
+  if (!m1_storage_radio_lock) {
+    m1_storage_radio_lock = xSemaphoreCreateMutex();
+    if (!m1_storage_radio_lock) {
+      Serial.println(F("ERROR: M1 storage/radio lock unavailable; TX inhibited."));
+      return;
+    }
+  }
+  if (m1_msc_ready) {
+    m1_settings_status.source = M1_SETTINGS_UNAVAILABLE;
+    m1_settings_status.tx_inhibited = true;
+    m1_settings_status.error = M1_SETTINGS_ERROR_USB_WRITE;
+    settings->txpower = RF_TX_POWER_OFF;
+    Serial.println(F("ERROR: M1 storage is exposed to USB; reboot to reload settings."));
+    return;
+  }
+#endif
+  int found = -1;
+#if !defined(ARDUINO_ARCH_MBED) && !defined(ARDUINO_ARCH_ZEPHYR)
+  if (nRF52_has_spiflash && !FATFS_is_mounted) {
+    m1_settings_status.source = M1_SETTINGS_UNAVAILABLE;
+    m1_settings_status.error = M1_SETTINGS_ERROR_STORAGE;
+    m1_settings_status.tx_inhibited = true;
+    settings->txpower = RF_TX_POWER_OFF;
+    Serial.println(F("ERROR: M1 external flash unavailable; TX inhibited."));
+    return;
+  }
+  if (nRF52_has_spiflash) {
+    int temp = nRF52_m1_find_named_file("m1edit.tmp");
+    int backup = nRF52_m1_find_named_file("m1edit.bak");
+    if (temp != 0 || backup != 0) {
+      m1_settings_status.source = M1_SETTINGS_UNAVAILABLE;
+      m1_settings_status.error = M1_SETTINGS_ERROR_STORAGE;
+      m1_settings_status.tx_inhibited = true;
+      settings->txpower = RF_TX_POWER_OFF;
+      Serial.println(F("ERROR: M1 settings recovery required; inspect m1edit.tmp and m1edit.bak."));
+      m1_msc_ready = true;
+      usb_msc.setUnitReady(true);
+      return;
+    }
+  }
+  found = nRF52_m1_find_file();
+#endif
+  settings_t eeprom_settings = *settings;
+  ui_settings_t eeprom_ui = *ui;
+  M1IdentitySettings eeprom_identity = m1_identity;
+  uint32_t eeprom_ignore_id = m1_ignore_id;
+  uint32_t eeprom_follow_id = m1_follow_id;
+  uint8_t eeprom_sensor_mask = m1_nmea_s_mask;
+  uint8_t eeprom_gn_to_gp = m1_gn_to_gp;
+  M1NMEASecondary eeprom_secondary = m1_nmea2;
+  bool eeprom_valid = cmd == EEPROM_EXT_LOAD &&
+                      M1Settings_runtime_valid(nRF52_m1_effective());
+  m1_settings_status.unsupported = false;
+  m1_settings_status.error = M1_SETTINGS_ERROR_NONE;
+  if (found <= 0) {
+#if !defined(EXCLUDE_EEPROM) && !defined(ARDUINO_ARCH_MBED) && !defined(ARDUINO_ARCH_ZEPHYR)
+    M1BackupMigrationResult backup_status = nRF52_m1_backup_load();
+    if (backup_status == M1_BACKUP_CURRENT || backup_status == M1_BACKUP_LEGACY)
+      eeprom_valid = true;
+    else if (backup_status == M1_BACKUP_UNSAFE) {
+      eeprom_valid = false;
+      Serial.println(F("ERROR: M1 EEPROM backup is invalid or unsupported."));
+    } else if (!eeprom_valid && nRF52_m1_fork_eeprom_load()) {
+      eeprom_valid = true;
+    }
+#endif
+    m1_settings_status.source = cmd == EEPROM_EXT_DEFAULTS ?
+                                M1_SETTINGS_DEFAULTS : M1_SETTINGS_EEPROM;
+    if (eeprom_valid) m1_settings_status.source = M1_SETTINGS_EEPROM;
+    m1_settings_status.tx_inhibited = !eeprom_valid;
+    if (m1_settings_status.tx_inhibited) {
+      m1_settings_status.error = M1_SETTINGS_ERROR_UNSAFE;
+      settings->txpower = RF_TX_POWER_OFF;
+      Serial.println(F("ERROR: M1 EEPROM/defaults are uninitialized or unsafe; TX inhibited."));
+    }
+    if (found < 0)
+      Serial.println(F("WARNING: M1 external flash unavailable; using EEPROM if valid."));
+    else
+      Serial.println(F("M1 settings: settings.txt absent; EEPROM/defaults active."));
+  } else {
+#if !defined(EXCLUDE_EEPROM)
+    EEPROM_defaults();
+#endif
+    nRF52_UI_defaults();
+    m1_identity = {2, 0};
+    m1_ignore_id = 0;
+    m1_follow_id = 0;
+    m1_nmea_s_mask = settings->nmea_s ? M1_NMEA_SENSOR_SUPPORTED : 0;
+    m1_nmea_out2 = 0;
+    m1_nmea2 = {};
+    m1_gn_to_gp = 0;
+    m1_hrange = 27;
+    m1_vrange = 20;
+    m1_expire = 5;
+    m1_pflaa_cs = 1;
+    m1_fanet_name[0] = '\0';
+    m1_settings_status.source = found > 0 ? M1_SETTINGS_FILE : M1_SETTINGS_UNAVAILABLE;
+    m1_settings_status.tx_inhibited = true;
+    M1SettingsReadResult read_result = M1_SETTINGS_READ_ERROR;
+#if !defined(ARDUINO_ARCH_MBED) && !defined(ARDUINO_ARCH_ZEPHYR)
+    if (found > 0) {
+      File32 file = fatfs.open("/settings.txt", O_RDONLY);
+      M1SettingsDocument document;
+      if (file && file.isFile())
+        read_result = M1Settings_read_document(&document, nRF52_m1_read_byte, &file);
+      if (read_result == M1_SETTINGS_READ_OK) {
+        M1SettingsEffective effective = nRF52_m1_effective();
+        bool unsupported;
+        bool valid = M1Settings_apply(&document, &effective, &unsupported);
+        nRF52_m1_set_effective(effective, settings, ui, &m1_identity, &m1_ignore_id,
+                               &m1_follow_id, &m1_nmea_s_mask, &m1_nmea2);
+        m1_settings_status.unsupported = unsupported;
+        m1_settings_status.tx_inhibited = !valid;
+      }
+      if (file) file.close();
+    }
+#endif
+    if (read_result != M1_SETTINGS_READ_OK || m1_settings_status.tx_inhibited) {
+      bool fallback = M1Settings_restore_unreadable_file(read_result, [&]() {
+        bool restored = false;
+#if !defined(EXCLUDE_EEPROM) && !defined(ARDUINO_ARCH_MBED) && !defined(ARDUINO_ARCH_ZEPHYR)
+        M1BackupMigrationResult backup_status = nRF52_m1_backup_load();
+        if (backup_status == M1_BACKUP_UNSAFE) {
+          Serial.println(F("ERROR: M1 EEPROM backup is invalid or unsupported."));
+          return false;
+        }
+        restored = backup_status == M1_BACKUP_CURRENT ||
+                   backup_status == M1_BACKUP_LEGACY;
+#endif
+        if (!restored && eeprom_valid) {
+          *settings = eeprom_settings;
+          *ui = eeprom_ui;
+          m1_identity = eeprom_identity;
+          m1_ignore_id = eeprom_ignore_id;
+          m1_follow_id = eeprom_follow_id;
+          m1_nmea_s_mask = eeprom_sensor_mask;
+          m1_nmea2 = eeprom_secondary;
+          m1_gn_to_gp = eeprom_gn_to_gp;
+          restored = true;
+        }
+#if !defined(EXCLUDE_EEPROM) && !defined(ARDUINO_ARCH_MBED) && !defined(ARDUINO_ARCH_ZEPHYR)
+        if (!restored) restored = nRF52_m1_fork_eeprom_load();
+#endif
+        return restored;
+      });
+      if (fallback) {
+        m1_settings_status.source = M1_SETTINGS_EEPROM;
+        m1_settings_status.tx_inhibited = false;
+        m1_settings_status.error = M1_SETTINGS_ERROR_NONE;
+        Serial.println(F("WARNING: M1 settings.txt unreadable; using EEPROM backup."));
+      } else {
+        settings->txpower = RF_TX_POWER_OFF;
+        m1_settings_status.error = read_result == M1_SETTINGS_READ_ERROR ?
+                                   M1_SETTINGS_ERROR_READ : M1_SETTINGS_ERROR_UNSAFE;
+        if (read_result == M1_SETTINGS_READ_ERROR)
+          Serial.println(F("ERROR: cannot read M1 settings.txt; TX inhibited."));
+        else
+          Serial.println(F("ERROR: M1 settings.txt invalid or unsupported; TX inhibited."));
+      }
+    } else {
+      Serial.println(F("M1 settings loaded from settings.txt."));
+    }
+    if (m1_settings_status.unsupported)
+      Serial.println(F("WARNING: M1 settings contain unsupported values or lines."));
+  }
+#if !defined(EXCLUDE_EEPROM) && !defined(ARDUINO_ARCH_MBED) && !defined(ARDUINO_ARCH_ZEPHYR)
+  if (!m1_settings_status.tx_inhibited && !nRF52_m1_backup_save()) {
+    m1_settings_status.tx_inhibited = true;
+    m1_settings_status.error = M1_SETTINGS_ERROR_STORAGE;
+    settings->txpower = RF_TX_POWER_OFF;
+    Serial.println(F("ERROR: M1 EEPROM backup failed; TX inhibited."));
+  }
+#endif
+#if !defined(ARDUINO_ARCH_MBED) && !defined(ARDUINO_ARCH_ZEPHYR)
+  if (nRF52_has_spiflash) {
+    m1_msc_ready = true;
+    usb_msc.setUnitReady(true);
+  }
+#endif
 }
 
 static void nRF52_EEPROM_extension(int cmd)
@@ -3813,28 +4795,7 @@ static void nRF52_EEPROM_extension(int cmd)
 #endif /* EXCLUDE_EEPROM */
       return;
     case EEPROM_EXT_DEFAULTS:
-      ui->adapter      = 0;
-      ui->connection   = 0;
-      ui->units        = UNITS_METRIC;
-      ui->zoom         = ZOOM_MEDIUM;
-      ui->protocol     = PROTOCOL_NMEA;
-      ui->baudrate     = 0;
-      strcpy(ui->server, "");
-      strcpy(ui->key,    "");
-      ui->rotate       = ROTATE_0;
-      ui->orientation  = DIRECTION_TRACK_UP;
-      ui->adb          = DB_OGN;
-      ui->idpref       = ID_TYPE;
-      ui->vmode        = VIEW_MODE_STATUS;
-      if (nRF52_board == NRF52_LILYGO_TECHO_CARD) {
-        ui->voice      = VOICE_1;
-      } else {
-        ui->voice      = VOICE_OFF;
-      }
-      ui->aghost       = ANTI_GHOSTING_OFF;
-      ui->filter       = TRAFFIC_FILTER_OFF;
-      ui->power_save   = 0;
-      ui->team         = 0;
+      nRF52_UI_defaults();
 
 #if defined(USE_PWM_SOUND)
       if (nRF52_board == NRF52_LILYGO_TECHO_PLUS) {
@@ -3850,7 +4811,8 @@ static void nRF52_EEPROM_extension(int cmd)
       }
 #endif /* EXCLUDE_EEPROM */
 #if !defined(ARDUINO_ARCH_MBED) && !defined(ARDUINO_ARCH_ZEPHYR)
-      if ( nRF52_has_spiflash && FATFS_is_mounted ) {
+      if ( nRF52_has_spiflash && FATFS_is_mounted &&
+           !nRF52_is_m1() ) {
         File32 file = fatfs.open(SETTINGS_JSON_PATH, FILE_READ);
 
         if (file) {
@@ -3934,7 +4896,7 @@ static void nRF52_EEPROM_extension(int cmd)
 
 #endif /* USE_WEBUSB_SETTINGS */
 
-      if (settings->mode != SOFTRF_MODE_NORMAL
+      if (!nRF52_is_m1() && settings->mode != SOFTRF_MODE_NORMAL
 #if !defined(EXCLUDE_TEST_MODE)
           &&
           settings->mode != SOFTRF_MODE_TXRX_TEST
@@ -3943,8 +4905,8 @@ static void nRF52_EEPROM_extension(int cmd)
         settings->mode = SOFTRF_MODE_NORMAL;
       }
 
-      if (settings->nmea_out == NMEA_UDP  ||
-          settings->nmea_out == NMEA_TCP ) {
+      if (!nRF52_is_m1() && (settings->nmea_out == NMEA_UDP  ||
+          settings->nmea_out == NMEA_TCP )) {
         settings->nmea_out = NMEA_BLUETOOTH;
       }
       if (settings->gdl90 == GDL90_UDP) {
@@ -3955,7 +4917,8 @@ static void nRF52_EEPROM_extension(int cmd)
       }
 
       /* AUTO and UK RF bands are deprecated since Release v1.3 */
-      if (settings->band == RF_BAND_AUTO || settings->band == RF_BAND_UK) {
+      if (!nRF52_is_m1() &&
+          (settings->band == RF_BAND_AUTO || settings->band == RF_BAND_UK)) {
         settings->band = RF_BAND_EU;
       }
 
@@ -3971,7 +4934,7 @@ static void nRF52_EEPROM_extension(int cmd)
         case NRF52_SEEED_T1000E:
         case NRF52_SEEED_X1:
         case NRF52_RADIODDITY_NODARA:
-          if (settings->nmea_out == NMEA_UART) {
+          if (!nRF52_is_m1() && settings->nmea_out == NMEA_UART) {
             settings->nmea_out = NMEA_BLUETOOTH;
           }
           if (settings->gdl90 == GDL90_UART) {
@@ -3994,6 +4957,7 @@ static void nRF52_EEPROM_extension(int cmd)
 #endif /* USE_TINYUSB */
       break;
   }
+  nRF52_m1_load_settings(cmd);
 }
 
 static void nRF52_SPI_begin()
@@ -4510,8 +5474,7 @@ static byte nRF52_Display_setup()
     if (nRF52_board != NRF52_RADIODDITY_NODARA) {
       /* EPD back light off */
       pinMode(SOC_GPIO_PIN_EPD_BLGT, OUTPUT);
-      digitalWrite(SOC_GPIO_PIN_EPD_BLGT, nRF52_board == NRF52_ELECROW_TN_M1 ||
-                                          nRF52_board == NRF52_ELECROW_TN_M8 ?
+      digitalWrite(SOC_GPIO_PIN_EPD_BLGT, nRF52_board == NRF52_ELECROW_TN_M8 ?
                                           HIGH : LOW);
     }
 #endif /* USE_EPAPER */
@@ -5033,13 +5996,106 @@ static void nRF52_WDT_fini()
 }
 
 #include <AceButton.h>
+#include "M1Button.h"
 using namespace ace_button;
 
 AceButton button_1(SOC_GPIO_PIN_TECHO_REV_2_BUTTON);
 AceButton button_2(SOC_GPIO_PIN_PAD);
+static M1Button m1_mode_button;
+static uint32_t m1_secondary_events;
+static bool m1_secondary_overflow;
+
+static void nRF52_m1_queue_secondary(uint8_t event)
+{
+  uint32_t code = event == AceButton::kEventClicked ? 1 :
+                  event == AceButton::kEventDoubleClicked ? 2 :
+                  event == AceButton::kEventLongPressed ? 3 : 0;
+  if (!code) return;
+  uint32_t old = __atomic_load_n(&m1_secondary_events, __ATOMIC_RELAXED);
+  for (;;) {
+    uint32_t next;
+    if (!M1Button_queue_append(old, code, &next)) {
+      __atomic_store_n(&m1_secondary_overflow, true, __ATOMIC_RELAXED);
+      return;
+    }
+    if (__atomic_compare_exchange_n(&m1_secondary_events, &old, next, false,
+                                    __ATOMIC_RELEASE, __ATOMIC_RELAXED))
+      return;
+  }
+}
+
+static void nRF52_m1_secondary_event(uint8_t eventType)
+{
+#if defined(USE_EPAPER)
+  if (eventType == AceButton::kEventClicked ||
+      eventType == AceButton::kEventDoubleClicked) {
+    if (EPD_M1_IsEditing()) {
+      EPD_M1_EditChange(eventType == AceButton::kEventClicked);
+      return;
+    }
+    switch (M1Button_secondary_action(EPD_M1_IsRadar(), EPD_M1_IsConfig(),
+                                     eventType == AceButton::kEventDoubleClicked)) {
+      case M1_BUTTON_SECONDARY_BACK: EPD_M1_Back(); break;
+      case M1_BUTTON_SECONDARY_UNZOOM: EPD_M1_RadarUnzoom(); break;
+      case M1_BUTTON_SECONDARY_BACKLIGHT:
+        digitalWrite(SOC_GPIO_PIN_EPD_BLGT,
+                     digitalRead(SOC_GPIO_PIN_EPD_BLGT) == LOW);
+        break;
+      case M1_BUTTON_SECONDARY_NONE: break;
+    }
+  } else if (eventType == AceButton::kEventLongPressed) {
+    digitalWrite(SOC_GPIO_LED_M1_RED, LOW);
+    digitalWrite(SOC_GPIO_LED_M1_BLUE, HIGH);
+    screen_saver = true;
+    shutdown(SOFTRF_SHUTDOWN_BUTTON);
+  }
+#else
+  (void)eventType;
+#endif
+}
+
+static void nRF52_m1_drain_secondary()
+{
+  uint32_t events = __atomic_exchange_n(&m1_secondary_events, 0,
+                                        __ATOMIC_ACQUIRE);
+  if (__atomic_exchange_n(&m1_secondary_overflow, false, __ATOMIC_RELAXED)) {
+    Serial.println(F("ERROR: M1 button event queue overflow."));
+#if defined(USE_EPAPER)
+    if (EPD_M1_IsEditing()) EPD_M1_EditCancel();
+#endif
+    return;
+  }
+  while (events) {
+    uint32_t code = events & 0xfu;
+    events >>= 4;
+    nRF52_m1_secondary_event(code == 1 ? AceButton::kEventClicked :
+                              code == 2 ? AceButton::kEventDoubleClicked :
+                                          AceButton::kEventLongPressed);
+  }
+}
 
 // The event handler for the button.
 void handleEvent(AceButton* button, uint8_t eventType, uint8_t buttonState) {
+
+  if (nRF52_board == NRF52_ELECROW_TN_M1) {
+    if (button == &button_2) {
+      nRF52_m1_queue_secondary(eventType);
+      return;
+    }
+#if defined(USE_EPAPER)
+    if (eventType == AceButton::kEventClicked && button == &button_1) {
+      EPD_M1_Mode();
+    } else if (eventType == AceButton::kEventDoubleClicked && button == &button_1) {
+      EPD_M1_EditStart();
+    } else if (eventType == AceButton::kEventLongPressed) {
+      if (button == &button_1) {
+        if (EPD_M1_IsEditing()) EPD_M1_EditCancel();
+        else EPD_M1_Blank();
+      }
+    }
+#endif /* USE_EPAPER */
+    return;
+  }
 
   switch (eventType) {
     case AceButton::kEventClicked:
@@ -5154,8 +6210,8 @@ static void nRF52_Button_setup()
       break;
 
     case NRF52_ELECROW_TN_M1:
-      mode_button_pin = SOC_GPIO_PIN_M1_BUTTON1;
-      up_button_pin   = SOC_GPIO_PIN_M1_BUTTON2;
+      mode_button_pin = SOC_GPIO_PIN_M1_BUTTON2;
+      up_button_pin   = SOC_GPIO_PIN_M1_BUTTON1;
       break;
 
     case NRF52_ELECROW_TN_M3:
@@ -5198,6 +6254,7 @@ static void nRF52_Button_setup()
 
   // Button(s) uses external pull up resistor.
   pinMode(mode_button_pin, nRF52_board == NRF52_LILYGO_TECHO_REV_1 ? INPUT_PULLUP   :
+                           nRF52_board == NRF52_ELECROW_TN_M1      ? INPUT_PULLUP   :
                            nRF52_board == NRF52_SEEED_T1000E       ? INPUT_PULLDOWN :
                            nRF52_board == NRF52_SEEED_X1           ? INPUT_PULLDOWN :
                            nRF52_board == NRF52_ELECROW_TN_M6      ? INPUT_PULLUP   :
@@ -5227,9 +6284,16 @@ static void nRF52_Button_setup()
   ButtonConfig* UpButtonConfig = button_2.getButtonConfig();
   UpButtonConfig->setEventHandler(handleEvent);
   UpButtonConfig->setFeature(ButtonConfig::kFeatureClick);
+  if (nRF52_board == NRF52_ELECROW_TN_M1) {
+    UpButtonConfig->setFeature(ButtonConfig::kFeatureDoubleClick);
+    UpButtonConfig->setFeature(ButtonConfig::kFeatureLongPress);
+    UpButtonConfig->setFeature(ButtonConfig::kFeatureSuppressAfterClick);
+    UpButtonConfig->setFeature(ButtonConfig::kFeatureSuppressAfterDoubleClick);
+    UpButtonConfig->setFeature(ButtonConfig::kFeatureSuppressClickBeforeDoubleClick);
+  }
 //  UpButtonConfig->setDebounceDelay(15);
-  UpButtonConfig->setClickDelay(600);
-  UpButtonConfig->setDoubleClickDelay(1500);
+  UpButtonConfig->setClickDelay(nRF52_board == NRF52_ELECROW_TN_M1 ? 300 : 600);
+  UpButtonConfig->setDoubleClickDelay(nRF52_board == NRF52_ELECROW_TN_M1 ? 600 : 1500);
   UpButtonConfig->setLongPressDelay(2000);
 
 //  attachInterrupt(digitalPinToInterrupt(mode_button_pin), onModeButtonEvent, CHANGE );
@@ -5240,7 +6304,25 @@ static void nRF52_Button_setup()
 
 static void nRF52_Button_loop()
 {
-  button_1.check();
+  if (nRF52_board == NRF52_ELECROW_TN_M1) {
+    nRF52_m1_drain_secondary();
+    switch (m1_mode_button.update(digitalRead(SOC_GPIO_PIN_M1_BUTTON2) != LOW,
+                                  millis())) {
+    case M1_BUTTON_CLICK:
+      handleEvent(&button_1, AceButton::kEventClicked, LOW);
+      break;
+    case M1_BUTTON_DOUBLE_CLICK:
+      handleEvent(&button_1, AceButton::kEventDoubleClicked, LOW);
+      break;
+    case M1_BUTTON_LONG_PRESS:
+      handleEvent(&button_1, AceButton::kEventLongPressed, LOW);
+      break;
+    case M1_BUTTON_NONE:
+      break;
+    }
+  } else {
+    button_1.check();
+  }
 
   switch (nRF52_board)
   {
@@ -5254,6 +6336,9 @@ static void nRF52_Button_loop()
       break;
     default:
       break;
+  }
+  if (nRF52_board == NRF52_ELECROW_TN_M1) {
+    nRF52_m1_drain_secondary();
   }
 }
 
@@ -5271,7 +6356,7 @@ static void nRF52_Button_fini()
       detachInterrupt(digitalPinToInterrupt(SOC_GPIO_PIN_PAD));
       break;
     case NRF52_ELECROW_TN_M1:
-      detachInterrupt(digitalPinToInterrupt(SOC_GPIO_PIN_M1_BUTTON2));
+      detachInterrupt(digitalPinToInterrupt(SOC_GPIO_PIN_M1_BUTTON1));
       break;
     default:
       break;

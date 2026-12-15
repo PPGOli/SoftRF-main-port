@@ -221,6 +221,13 @@ void EEPROM_defaults()
 
 void EEPROM_store()
 {
+#if defined(ARDUINO_ARCH_NRF52)
+  extern bool nRF52_m1_eeprom_writes_allowed();
+  if (!nRF52_m1_eeprom_writes_allowed()) {
+    Serial.println(F("ERROR: M1 EEPROM save disabled; storage ownership is not exclusive."));
+    return;
+  }
+#endif
   for (int i=0; i<sizeof(eeprom_t); i++) {
     EEPROM.write(i, eeprom_block.raw[i]);
   }

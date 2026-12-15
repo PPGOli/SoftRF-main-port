@@ -340,24 +340,163 @@ You will need to have an ST-LINK/V2 USB adapter connected in order to put the fi
 
 ### Experimental MB port
 
+BasicMAC remains the default M1 SX1262 driver. An experimental RadioLib 7.7.1
+driver can be selected for M1 builds with the compiler flag
+`-DSOFTRF_M1_RADIOLIB` (for Arduino CLI,
+`--build-property 'compiler.cpp.extra_flags=-DSOFTRF_M1_RADIOLIB'`).
+It supports the experimental FLARM, OGNTP, ADS-L, PAW and FANET paths and
+rejects other primary protocols. This is a development build only: RF
+interoperability, transmit power, reception, and protocol-switching latency
+have not been measured on an M1. Unlike the fork's modified RadioLib, this
+version performs full radio initialization when switching between FSK and
+LoRa, which may miss time slots. Do not use it for flight or collision warnings.
+
 The nRF52 SX1262 port is incomplete and has not been validated on hardware.
 Do not rely on it for collision avoidance. Combined FLARM/ADS-L reception is
 experimental. The optional extra FLARM/ADS-L mode is also experimental and
 additional recording features are not yet ported.
+FLR V7 interoperability with SoftRF-MB is not yet verified around time-slot
+boundaries or on air. M1 V7 transmissions include an experimental ground-track
+turn estimate and circling indication based on fresh GNSS course samples.
+M1 reception retains the V7 turn rate, circling direction, receive time,
+airborne state and relay indication for future
+trajectory prediction. Fork-style ownship, V7 traffic and closest-approach
+projections, source/freshness filtering, alarm-level mapping and per-target
+hysteresis and ownship circling averages are host-tested and connected to the
+M1 legacy-alarm setting. Circling estimates ignore the first two full turns of
+a thermal and require opposing ground-speed observations before they are used.
+The upstream alarm interface has no separate "close" level, so the fork's
+close level remains silent. The fork setting `alarm,3` (Latest) maps to the
+M1 legacy-alarm evaluator. Collision warnings, source priority and sound
+output have not been validated on M1 hardware or on air; do not rely on this
+port for collision avoidance.
+In this mode, direct FLARM, ADS-L, PAW and OGN reports take
+precedence over ADS-B for five seconds, and known direct UAT reports take
+precedence over TIS-B until the entry expires. Source priority does not infer
+whether an unclassified 1090 report or FANET report was relayed.
+In New Zealand the upstream and SoftRF-MB frequency plans also
+differ (869.250 MHz versus 869.200 MHz for FLR/OGNTP/ADS-L).
 
 The primary RF protocol is configured with the existing `$PSRFC` interface.
 The experimental alternate protocol can be queried with `$PSRFM,?*49` and set
-with `$PSRFM,1,<number>,<extra>*<checksum>`. Protocol values are 0 (FLARM),
+with `$PSRFM,1,<number>,<extra>*<checksum>`. Protocol values are 0 (FLR;
+FLARM V7 on the M1 build),
 1 (OGNTP), 5 (FANET), 7 (ADS-L), 10 (PAW), and 255 (disabled). Set `extra`
 to 1 to enable the fork-style extra FLARM/ADS-L mode, or 0 to disable it.
 For example, `$PSRFM,1,255,0*45` selects a single protocol and
 `$PSRFM,1,5,1*43` selects FANET plus the extra mode.
 Omitting `extra` preserves its current setting.
 Send the sentence with CRLF; setting it stores the configuration and restarts.
+On the M1, `$PSRFM` queries work but its writes are rejected. Experimental
+`$PSRFS` writes are available when external flash was not detected and a
+validated EEPROM backup was restored, or when valid file-backed settings are
+loaded and USB is physically disconnected. The device advertises
+`config_transaction,1` in its settings listing; compatible clients must send
+`$PSRFS,0,txn_count,<number>` before the individual writes and `$PSRFC,SAV`
+after them. Incomplete, duplicate, unsupported, or invalid transactions are
+rejected. Other M1 storage states remain read-only. A file-backed save uses
+the same guarded file transaction and recovery procedure as the button editor.
+The device reboots after saving; reconnect and read back to check the result.
+Supported display settings, including the default view and team ID, are
+reported and can participate in these transactions. Wind and Settings
+view numbers are translated between the fork and newer UI.
+GDL90 and D1090 output destinations can also be set to off, USB or Bluetooth.
+As in the fork, NMEA output is disabled if it shares a destination with either.
+These outputs and their configuration have not been validated on M1 hardware.
+FNF `#SYC AIRMODE` accepts 0 (automatic) or 1 (forced airborne); invalid
+values return `#FNR ERR,22,Bad airmode` without changing the current mode.
+The primary `nmea_g` mask accepts off, `01`, and `03`, mapping enabled values
+to the upstream GNSS output; `nmea_t` accepts off, `01`, and `03`, mapping
+enabled values to PFLAA/PFLAU. The secondary destination accepts off, USB, or
+Bluetooth. Its independent masks support basic GGA/RMC (`nmea2_g,01`),
+PFLAA/PFLAU (`nmea2_t,01`), and PGRMZ, LK8EX1 and wind (`nmea2_s`, bits
+`01`, `02` and `08`). Other secondary masks and bits remain unsupported. The
+secondary stream is disabled when it shares a destination with the primary
+stream, GDL90 or D1090. The supplied settings leave its masks at zero. These
+secondary outputs and their persistence have not been validated on hardware.
+The experimental `gn_to_gp` setting converts forwarded basic GGA/RMC talker
+IDs to GP and updates their checksums. It defaults to off for older backups;
+its output and persistence require physical-device validation.
+On the M1, switching display pages clears to white with a partial refresh,
+holds it for half a second, and then draws the new page. The result remains to
+be verified on the physical panel, including whether ghosting accumulates
+between full refreshes. The D67 manufacturer's general guidance recommends
+periodic full updates after partial updates; these may flash black.
+
+The experimental M1 settings page has a button editor. Double-click MODE on
+Settings to enter it. Click MODE for the next field, click the other button
+to change its value (double-click it to go backwards), and hold MODE to
+cancel. At the final ACTION page, choose CANCEL, REVIEW or SAVE with the other
+button and confirm with MODE. Invalid combinations are rejected. The editor
+changes aircraft type, primary and alternate protocols, region, alarm, units,
+orientation and identity; unsupported relay settings are not changed.
+
+File-backed settings can only be saved with USB physically disconnected.
+MSC is disabled during the save and remains unavailable until reboot. The
+original file is preserved while a candidate is written, checked byte for
+byte and parsed before installation. If a save reports an error, reboot and
+inspect the USB storage; RF transmission is inhibited until a valid settings
+snapshot is loaded. `m1edit.tmp` and `m1edit.bak` are reserved recovery
+filenames and must not be used for other files. If either is present at boot,
+TX is inhibited. Copy `settings.txt`, `m1edit.tmp` and `m1edit.bak`, if
+present, to a computer before changing anything. To roll back, restore
+`m1edit.bak` as `settings.txt` if it exists; otherwise keep the original
+`settings.txt`. Remove the recovery files only after preserving and checking
+the desired settings, safely eject the drive, and reboot. An unmountable
+external flash also inhibits TX instead of silently falling back to EEPROM.
+
+On an M1 with no external flash and a valid EEPROM backup, the editor uses the
+verified EEPROM save path instead. Bluetooth disconnects during this save.
+After a file-backed save, MODE reboots the device; TX stays inhibited until
+then. An EEPROM save reboots immediately after verification. The editor and its
+recovery procedure have not yet been verified on physical hardware.
+The M1 LED GPIO patterns follow the fork: blue indicates GNSS fix, red
+indicates USB storage writes, and the separate power channel indicates USB
+power or blinks for low battery. The physical LED behavior and polarity require
+confirmation on the device.
+The primary `nmea_s` mask supports PGRMZ (`01`), LK8EX1 (`02`), and wind (`08`)
+independently; other sensor bits are rejected. Sensor availability depends on
+the hardware and valid measurements. This mask and its EEPROM migration
+remain untested on hardware.
+The M1 NMEA traffic export applies the fork's horizontal/vertical range and
+expiry settings. A configured FANET name is broadcast in Type 2 packets every
+two minutes while FANET transmission is active. Fork options that are inactive
+in the supplied settings (for example relay, flight logging, and distress
+mode) accept only their safe
+disabled/default values; enabling unsupported behavior still rejects the
+settings file.
+The M1 ADS-L encoder can encode a target with its own address type and relay
+marker, but this is only a relay prerequisite: traffic selection, scheduling,
+and transmission remain unsupported. Relay stays disabled.
+The anti-ghosting interval performs a full e-paper refresh; this briefly
+flashes the display and may take longer than a partial refresh.
+The M1 `power_save` setting supports off or Bluetooth timeout. When enabled,
+Bluetooth stops after ten minutes without a connection and requires a reboot to
+restart; this behavior has not been validated on hardware.
+The experimental `ignore_id` setting filters matching aircraft from traffic,
+except FANET aircraft as in the fork; zero disables this filter.
+The experimental `follow_id` setting prioritizes a matching aircraft for
+tracking and reporting; zero disables it. Active warnings take priority when
+tracking space is full. Neither behavior has been validated on hardware.
+The M1 attempts to load
+`settings.txt` at startup and stores supported, validated settings in internal
+EEPROM emulation. If external flash is absent or unreadable, it attempts to
+restore a valid internal backup. A readable but invalid or unsupported
+`settings.txt` inhibits transmission instead of using a potentially stale
+backup. It can import supported fork-format EEPROM settings without overwriting the
+original block. Transmission remains inhibited when settings contain
+unsupported active values, no safe settings can be restored, or the backup
+fails.
+New versioned backups use a separate area, retaining earlier backups during
+migration; an unknown version or no valid committed slot is treated as unsafe.
+The emulated EEPROM's underlying page migration has not been tested for power
+loss; the two backup slots are not independent physical flash pages. App
+saves and persistence have not been validated on hardware.
 Alternate operation requires normal mode, an SX1262, and valid GNSS time.
-Without valid GNSS time the radio falls back to the primary protocol. PAW
-requires an explicitly configured EU, UK, or RU band. When FLARM and ADS-L are
-selected together, slot 0 uses their shared receive sync word.
+Without valid GNSS time the radio falls back to the primary protocol; on the
+M1, FLR V7 encoding and decoding are disabled until GNSS time is valid.
+PAW requires an explicitly configured EU, UK, or RU band. When FLARM and
+ADS-L are selected together, slot 0 uses their shared receive sync word.
 
 With NMEA sensor output enabled, a valid wind estimate is sent every 123
 seconds as `$PSWSD` (speed in knots and direction in degrees). Estimates

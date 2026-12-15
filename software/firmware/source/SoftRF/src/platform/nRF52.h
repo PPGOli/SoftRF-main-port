@@ -95,6 +95,39 @@ enum nRF52_board_id {
   NRF52_RADIODDITY_NODARA,
 };
 
+bool nRF52_is_m1();
+bool nRF52_m1_tx_inhibited();
+bool nRF52_m1_tx_begin();
+void nRF52_m1_tx_end();
+bool nRF52_m1_eeprom_writes_allowed();
+struct M1SettingsEffective;
+struct M1SettingsValues;
+enum M1EditorSaveResult {
+  M1_EDITOR_SAVE_OK, M1_EDITOR_SAVE_USB_CONNECTED,
+  M1_EDITOR_SAVE_INVALID, M1_EDITOR_SAVE_STORAGE_ERROR
+};
+bool nRF52_m1_editor_read(M1SettingsEffective *effective);
+M1EditorSaveResult nRF52_m1_editor_save(const M1SettingsEffective &effective,
+                                        const M1SettingsValues &changes);
+bool nRF52_m1_config_writable();
+bool nRF52_m1_config_read(M1SettingsEffective *effective);
+bool nRF52_m1_config_save(const M1SettingsEffective &effective);
+bool nRF52_m1_softdevice_disabled();
+#include "M1Identity.h"
+#include "M1NMEA.h"
+extern M1IdentitySettings m1_identity;
+extern uint32_t m1_ignore_id;
+extern uint32_t m1_follow_id;
+extern uint8_t m1_nmea_s_mask;
+extern uint8_t m1_nmea_out2;
+extern uint8_t m1_gn_to_gp;
+extern M1NMEASecondary m1_nmea2;
+extern uint8_t m1_hrange;
+extern uint8_t m1_vrange;
+extern uint8_t m1_expire;
+extern uint8_t m1_pflaa_cs;
+extern char m1_fanet_name[33];
+
 enum nRF52_display_id {
   EP_UNKNOWN,
   EP_GDEH0154D67,

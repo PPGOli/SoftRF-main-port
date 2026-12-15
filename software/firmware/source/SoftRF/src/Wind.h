@@ -12,8 +12,17 @@
 #define WIND_H
 
 #include <stdint.h>
+#if defined(ARDUINO_ARCH_NRF52)
+#include "WindMotion.h"
+#endif
 
 void Wind_update(bool valid_fix);
+bool Wind_motion(float *rate, int8_t *circling);
+#if defined(ARDUINO_ARCH_NRF52)
+bool Wind_ownship_projection(WindOwnshipProjection *projection);
+void Wind_components(float *north, float *east);
+bool Wind_m1_airborne();
+#endif
 bool Wind_should_suppress_paraglider_alarm();
 void Wind_set_airmode(uint8_t mode);
 

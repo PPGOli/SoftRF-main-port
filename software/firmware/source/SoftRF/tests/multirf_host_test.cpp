@@ -108,17 +108,22 @@ int main()
   assert(MultiRF_decode_combined(bad_frame, &bad_length) == RF_MULTI_DISABLED);
 
   MultiRFTime time = MultiRF_time(100, 0);
-  assert(time.second == 99 && time.slot == 1 && time.end == 1380);
-  time = MultiRF_time(100, 379);
+  assert(time.second == 99 && time.slot == 1 && time.start == 825 && time.end == 1405);
+  time = MultiRF_time(100, 404);
   assert(time.second == 99 && time.slot == 1);
-  time = MultiRF_time(100, 380);
-  assert(time.second == 100 && time.slot == 0 && time.start == 380);
-  time = MultiRF_time(100, 799);
+  time = MultiRF_time(100, 405);
+  assert(time.second == 100 && time.slot == 0 && time.start == 405 && time.end == 825);
+  assert(MultiRF_tx_start(time, RF_PROTOCOL_LEGACY) == 430);
+  assert(MultiRF_tx_start(time, RF_PROTOCOL_ADSL_860) == 480);
+  time = MultiRF_time(100, 824);
   assert(time.slot == 0);
-  time = MultiRF_time(100, 800);
-  assert(time.slot == 1 && time.second == 100);
+  time = MultiRF_time(100, 825);
+  assert(time.slot == 1 && time.second == 100 && time.start == 825);
+  assert(MultiRF_tx_start(time, RF_PROTOCOL_FANET) == 830);
   time = MultiRF_time(100, 999);
   assert(time.slot == 1);
+  for (uint16_t phase = 0; phase < 1000; ++phase)
+    assert(MultiRF_flr_time(100, phase) == MultiRF_time(100, phase).second);
   assert(MultiRF_valid(RF_PROTOCOL_FANET, RF_MULTI_DISABLED));
   assert(MultiRF_valid(RF_PROTOCOL_FANET, RF_PROTOCOL_PAW));
   assert(!MultiRF_valid(RF_PROTOCOL_FANET, RF_PROTOCOL_FANET));
@@ -149,6 +154,10 @@ int main()
   assert(a.receive == RF_PROTOCOL_LEGACY && a.transmit == RF_PROTOCOL_FANET);
   a = MultiRF_select(RF_PROTOCOL_LEGACY, RF_PROTOCOL_FANET, 4, 1);
   assert(a.receive == RF_PROTOCOL_FANET && a.transmit == RF_PROTOCOL_FANET);
+  a = MultiRF_select(RF_PROTOCOL_FANET, RF_PROTOCOL_LEGACY, 3, 0);
+  assert(a.receive == RF_PROTOCOL_LEGACY && a.transmit == RF_PROTOCOL_LEGACY);
+  a = MultiRF_select(RF_PROTOCOL_FANET, RF_PROTOCOL_LEGACY, 3, 1);
+  assert(a.receive == RF_PROTOCOL_LEGACY && a.transmit == RF_PROTOCOL_FANET);
   a = MultiRF_select(RF_PROTOCOL_LEGACY, RF_PROTOCOL_OGNTP, 3, 0);
   assert(a.receive == RF_PROTOCOL_LEGACY && a.transmit == RF_PROTOCOL_LEGACY);
   a = MultiRF_select(RF_PROTOCOL_LEGACY, RF_PROTOCOL_OGNTP, 3, 1);

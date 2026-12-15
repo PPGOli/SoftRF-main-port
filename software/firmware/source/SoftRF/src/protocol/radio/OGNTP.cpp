@@ -19,6 +19,7 @@
  */
 
 #include <stdint.h>
+#include <stddef.h>
 
 #include <protocol.h>
 #include <TimeLib.h>
@@ -77,7 +78,9 @@ void ogntp_fini()
 
 bool ogntp_decode(void *pkt, ufo_t *this_aircraft, ufo_t *fop) {
 
-  uint32_t *key = settings->igc_key;
+  uint32_t key[4];
+  memcpy(key, (const uint8_t *)settings + offsetof(settings_t, igc_key),
+         sizeof(key));
 
   ogn_rx_pkt.recvBytes((uint8_t *) pkt);
 
@@ -104,6 +107,12 @@ bool ogntp_decode(void *pkt, ufo_t *this_aircraft, ufo_t *fop) {
                         ADDR_TYPE_ICAO : ADDR_TYPE_ANONYMOUS);
 #endif
 
+#if defined(ARDUINO_ARCH_NRF52)
+  if (nRF52_is_m1()) {
+    addr_type = M1Identity_radio_type(m1_identity.method,
+                            settings->rf_protocol == RF_PROTOCOL_OGNTP);
+  }
+#endif
   /* ignore this device own (relayed) packets */
   if ((ogn_rx_pkt.Packet.Header.Address    == this_aircraft->addr) &&
       (ogn_rx_pkt.Packet.Header.AddrType   == addr_type          ) &&
@@ -134,6 +143,12 @@ bool ogntp_decode(void *pkt, ufo_t *this_aircraft, ufo_t *fop) {
   fop->addr_type = ogn_rx_pkt.Packet.Header.AddrType;
   fop->timestamp = this_aircraft->timestamp;
 
+#if defined(ARDUINO_ARCH_NRF52)
+  fop->m1_target_airborne_known = false;
+  fop->m1_target_airborne = nRF52_is_m1() && fop->speed > 30.0f;
+  fop->m1_target_relayed = nRF52_is_m1() && ogn_rx_pkt.Packet.Header.RelayCount > 0;
+#endif
+
   fop->stealth   = ogn_rx_pkt.Packet.Position.Stealth;
   fop->no_track  = 0;
   fop->ns[0] = 0; fop->ns[1] = 0;
@@ -146,7 +161,9 @@ bool ogntp_decode(void *pkt, ufo_t *this_aircraft, ufo_t *fop) {
 
 size_t ogntp_encode(void *pkt, ufo_t *this_aircraft) {
 
-  uint32_t *key = settings->igc_key;
+  uint32_t key[4];
+  memcpy(key, (const uint8_t *)settings + offsetof(settings_t, igc_key),
+         sizeof(key));
 
   pos.Latitude  = (int32_t) (this_aircraft->latitude * 600000);
   pos.Longitude = (int32_t) (this_aircraft->longitude * 600000);
@@ -176,6 +193,12 @@ size_t ogntp_encode(void *pkt, ufo_t *this_aircraft) {
                                       ADDR_TYPE_ICAO : ADDR_TYPE_ANONYMOUS);
 #endif
 
+#if defined(ARDUINO_ARCH_NRF52)
+  if (nRF52_is_m1()) {
+    ogn_tx_pkt.Packet.Header.AddrType = M1Identity_radio_type(m1_identity.method,
+                                      settings->rf_protocol == RF_PROTOCOL_OGNTP);
+  }
+#endif
 #if defined(USE_OGN_ENCRYPTION)
   if (key[0] || key[1] || key[2] || key[3])
     ogn_tx_pkt.Packet.Header.Encrypted = 1;

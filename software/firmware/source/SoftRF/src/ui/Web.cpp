@@ -286,6 +286,8 @@ char *Root_content() {
 char *Settings_content() {
 
   size_t size = 5600;
+  const char *legacy_label = hw_info.model == SOFTRF_MODEL_HANDHELD ?
+                             "FLR" : legacy_proto_desc.name;
 #if defined(SOFTRF_ENABLE_PAW)
   size += 256;
 #endif
@@ -365,7 +367,7 @@ char *Settings_content() {
 #endif /* ENABLE_PROL */
       ),
     (settings->rf_protocol == RF_PROTOCOL_LEGACY   ? "selected" : ""),
-     RF_PROTOCOL_LEGACY, legacy_proto_desc.name,
+     RF_PROTOCOL_LEGACY, legacy_label,
     (settings->rf_protocol == RF_PROTOCOL_OGNTP    ? "selected" : ""),
      RF_PROTOCOL_OGNTP, ogntp_proto_desc.name,
     (settings->rf_protocol == RF_PROTOCOL_P3I      ? "selected" : ""),
@@ -419,7 +421,7 @@ char *Settings_content() {
         "<tr><th align=left>Alternate protocol</th><td align=right>"
         "<select name='alt_protocol'>"
         "<option %s value='%d'>None (single protocol)</option>"
-        "<option %s value='%d'>FLARM</option>"
+        "<option %s value='%d'>%s</option>"
         "<option %s value='%d'>OGNTP</option>"
         "<option %s value='%d'>ADS-L</option>"
         "<option %s value='%d'>FANET</option>"
@@ -427,6 +429,7 @@ char *Settings_content() {
         "</select></td></tr>"),
         settings->alt_rf_protocol == RF_MULTI_DISABLED ? "selected" : "", RF_MULTI_DISABLED,
         settings->alt_rf_protocol == RF_PROTOCOL_LEGACY ? "selected" : "", RF_PROTOCOL_LEGACY,
+        hw_info.model == SOFTRF_MODEL_HANDHELD ? "FLR" : "FLARM",
         settings->alt_rf_protocol == RF_PROTOCOL_OGNTP ? "selected" : "", RF_PROTOCOL_OGNTP,
         settings->alt_rf_protocol == RF_PROTOCOL_ADSL_860 ? "selected" : "", RF_PROTOCOL_ADSL_860,
         settings->alt_rf_protocol == RF_PROTOCOL_FANET ? "selected" : "", RF_PROTOCOL_FANET,
@@ -435,11 +438,12 @@ char *Settings_content() {
       offset += len;
       size -= len;
       snprintf_P(offset, size, PSTR(
-        "<tr><th align=left>Extra FLARM/ADS-L</th><td align=right>"
+        "<tr><th align=left>Extra %s/ADS-L</th><td align=right>"
         "<select name='flr_adsl'>"
         "<option %s value='0'>Off</option>"
         "<option %s value='1'>On</option>"
         "</select></td></tr>"),
+        hw_info.model == SOFTRF_MODEL_HANDHELD ? "FLR" : "FLARM",
         settings->flr_adsl == 0 ? "selected" : "",
         settings->flr_adsl == 1 ? "selected" : "");
     }
@@ -466,7 +470,7 @@ char *Settings_content() {
 </td>\
 </tr>"),
     (settings->rf_protocol == RF_PROTOCOL_LEGACY   ? "selected" : ""),
-     RF_PROTOCOL_LEGACY, legacy_proto_desc.name,
+     RF_PROTOCOL_LEGACY, legacy_label,
     (settings->rf_protocol == RF_PROTOCOL_OGNTP    ? "selected" : ""),
      RF_PROTOCOL_OGNTP, ogntp_proto_desc.name,
     (settings->rf_protocol == RF_PROTOCOL_P3I      ? "selected" : ""),
@@ -488,7 +492,7 @@ char *Settings_content() {
 <td align=right>%s\
 </td>\
 </tr>"),
-    (settings->rf_protocol == RF_PROTOCOL_LEGACY   ? legacy_proto_desc.name :
+    (settings->rf_protocol == RF_PROTOCOL_LEGACY   ? legacy_label :
     (settings->rf_protocol == RF_PROTOCOL_ADSB_UAT ? uat978_proto_desc.name :
     (settings->rf_protocol == RF_PROTOCOL_FANET    ? fanet_proto_desc.name  :
     (settings->rf_protocol == RF_PROTOCOL_ADSL_860 ? adsl_proto_desc.name   :
@@ -1312,6 +1316,12 @@ void handleRoot() {
 
 void handleInput() {
 
+#if defined(ARDUINO_ARCH_NRF52)
+  if (nRF52_is_m1()) {
+    server.send(403, "text/plain", "M1 settings are read-only");
+    return;
+  }
+#endif
 #if defined(SOFTRF_ENABLE_PAW)
   settings_t previous_settings = *settings;
 #endif

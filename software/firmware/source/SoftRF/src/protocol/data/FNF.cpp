@@ -122,8 +122,15 @@ static void FNF_send_syc_reply(char *command)
                 sizeof(ThisAircraft.callsign));
       } else if (!strcmp(command, "AIRMODE")) {
         char *end = NULL;
+        errno = 0;
         unsigned long mode = strtoul(value, &end, 10);
-        fnf_airmode = end != value && *end == '\0' && mode == 1 ? 1 : 0;
+        if (!isdigit((unsigned char)*value) || end == value || *end != '\0' ||
+            errno == ERANGE || mode > 1) {
+          FNF_reply_text("#FNR ERR,22,Bad airmode");
+          *equals = '=';
+          return;
+        }
+        fnf_airmode = mode;
         Wind_set_airmode(fnf_airmode);
       } else if (!strcmp(command, "TYPE")) {
         char *end = NULL;

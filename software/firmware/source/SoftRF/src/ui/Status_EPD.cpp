@@ -25,6 +25,7 @@
 #include "../TrafficHelper.h"
 #include "../driver/Battery.h"
 #include "../driver/EEPROM.h"
+#include "../driver/GNSS.h"
 #include "../driver/RF.h"
 #include <protocol.h>
 
@@ -44,6 +45,16 @@ static navbox_t navbox3;
 static navbox_t navbox4;
 static navbox_t navbox5;
 static navbox_t navbox6;
+
+static bool m1_status()
+{
+#if defined(ARDUINO_ARCH_NRF52)
+  return hw_info.model == SOFTRF_MODEL_HANDHELD &&
+         hw_info.display == DISPLAY_EPD_1_54;
+#else
+  return false;
+#endif
+}
 
 void EPD_status_setup()
 {
@@ -132,6 +143,12 @@ void EPD_status_setup()
   navbox6.value  = tx_packets_counter % 1000;
 //  navbox6.prev_value = navbox6.value;
   navbox6.timestamp  = millis();
+
+  if (m1_status()) {
+    strcpy(navbox1.title, "SAT");
+    strcpy(navbox3.title, "ACFTS");
+    strcpy(navbox4.title, "ALARM");
+  }
 }
 
 static void EPD_Draw_NavBoxes()
@@ -166,7 +183,7 @@ static void EPD_Draw_NavBoxes()
 
     display->getTextBounds(navbox2.title, 0, 0, &tbx, &tby, &tbw, &tbh);
     display->setCursor(navbox2.x + 5, navbox2.y + 5 + tbh);
-    display->print(navbox2.title);
+    display->print(m1_status() && navbox2.value > 45 ? "EXT" : navbox2.title);
 
     display->setFont(&FreeMonoBold18pt7b);
 
@@ -226,9 +243,13 @@ static void EPD_Draw_NavBoxes()
     display->setCursor(navbox4.x + 5, navbox4.y + 5 + tbh);
     display->print(navbox4.title);
 
-    display->setFont(&FreeSerifBold12pt7b);
-
-    snprintf(buf, sizeof(buf), "%06X", navbox3.value);
+    if (m1_status()) {
+      display->setFont(&FreeMonoBold18pt7b);
+      snprintf(buf, sizeof(buf), "%ld", (long) navbox3.value);
+    } else {
+      display->setFont(&FreeSerifBold12pt7b);
+      snprintf(buf, sizeof(buf), "%06X", navbox3.value);
+    }
 
     switch (hw_info.display)
     {
@@ -241,7 +262,7 @@ static void EPD_Draw_NavBoxes()
       case DISPLAY_EPD_1_54:
 #endif /* EPD_ASPECT_RATIO_1C1 */
       default:
-        display->setCursor(navbox3.x +  5, navbox3.y + 50);
+        display->setCursor(navbox3.x + (m1_status() ? 25 : 5), navbox3.y + 50);
         break;
     }
 
@@ -260,11 +281,12 @@ static void EPD_Draw_NavBoxes()
       case DISPLAY_EPD_1_54:
 #endif /* EPD_ASPECT_RATIO_1C1 */
       default:
-        display->setCursor(navbox4.x + 15, navbox4.y + 50);
+        display->setCursor(navbox4.x + (m1_status() ? 25 : 15), navbox4.y + 50);
         break;
     }
 
-    display->print(Protocol_ID[navbox4.value]);
+    if (m1_status()) display->print(navbox4.value);
+    else display->print(Protocol_ID[navbox4.value]);
 
     display->drawRoundRect( navbox5.x + 1, navbox5.y + 1,
                             navbox5.width - 2, navbox5.height - 2,
@@ -341,8 +363,20 @@ void EPD_status_loop()
 {
   if (isTimeToEPD()) {
 
-    navbox1.value = Traffic_Count();
+    navbox1.value = m1_status() ? gnss.satellites.value() : Traffic_Count();
     navbox2.value = (int) (Battery_voltage() * 10.0);
+    if (m1_status()) {
+      navbox3.value = Traffic_Count();
+      int max_alarm = ALARM_LEVEL_NONE;
+      for (int i = 0; i < MAX_TRACKING_OBJECTS; i++) {
+        if (Container[i].addr &&
+            (now() - Container[i].timestamp) <= EPD_EXPIRATION_TIME &&
+            Container[i].alarm_level > max_alarm) {
+          max_alarm = Container[i].alarm_level;
+        }
+      }
+      navbox4.value = max_alarm > ALARM_LEVEL_NONE ? max_alarm - 1 : 0;
+    }
     navbox5.value = rx_packets_counter % 1000;
     navbox6.value = tx_packets_counter % 1000;
 

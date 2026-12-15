@@ -37,6 +37,7 @@ static unsigned long clock_ms;
 static std::vector<std::string> replies;
 static uint8_t output_dest;
 static uint8_t alternate_protocol = 0xff;
+static uint8_t wind_airmode;
 
 bool RF_protocol_enabled(uint8_t protocol)
 {
@@ -49,7 +50,7 @@ void NMEA_Out(uint8_t dest, byte *buf, size_t size, bool newline)
   replies.emplace_back(reinterpret_cast<char *>(buf), size);
   assert(newline);
 }
-void Wind_set_airmode(uint8_t) {}
+void Wind_set_airmode(uint8_t mode) { wind_airmode = mode; }
 uint8_t fanet_aircraft_type_encode(uint8_t type) { return type; }
 uint8_t fanet_aircraft_type_decode(uint8_t type) { return type; }
 struct SerialStub { void println(const char *) {} } Serial;
@@ -65,6 +66,8 @@ static void reset_test()
   pending_ack_frame_len = 0;
   waiting_for_ack = false;
   clock_ms = 100;
+  fnf_airmode = 0;
+  wind_airmode = 0;
   replies.clear();
   test_settings.rf_protocol = RF_PROTOCOL_FANET;
   test_settings.txpower = 0;
@@ -139,6 +142,26 @@ static void test_retry_timeout()
   assert(!waiting_for_ack);
 }
 
+static void test_airmode_validation()
+{
+  reset_test();
+  assert(command("#SYC AIRMODE=1"));
+  assert(replies.back() == "#SYC OK");
+  assert(fnf_airmode == 1 && wind_airmode == 1);
+  assert(command("#SYC AIRMODE=2"));
+  assert(replies.back() == "#FNR ERR,22,Bad airmode");
+  assert(fnf_airmode == 1 && wind_airmode == 1);
+  assert(command("#SYC AIRMODE=garbage"));
+  assert(replies.back() == "#FNR ERR,22,Bad airmode");
+  assert(fnf_airmode == 1 && wind_airmode == 1);
+  assert(command("#SYC AIRMODE=999999999999999999999999999999999999999"));
+  assert(replies.back() == "#FNR ERR,22,Bad airmode");
+  assert(fnf_airmode == 1 && wind_airmode == 1);
+  assert(command("#SYC AIRMODE=0"));
+  assert(replies.back() == "#SYC OK");
+  assert(fnf_airmode == 0 && wind_airmode == 0);
+}
+
 static void test_alternate_fanet()
 {
   reset_test();
@@ -205,6 +228,7 @@ int main()
   test_commands_and_queue();
   test_alternate_fanet();
   test_retry_timeout();
+  test_airmode_validation();
   test_forwarding();
   test_input_streams();
 }

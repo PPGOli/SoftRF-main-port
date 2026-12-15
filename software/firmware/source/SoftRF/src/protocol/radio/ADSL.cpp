@@ -143,6 +143,13 @@ bool adsl_decode(void *pkt, ufo_t *this_aircraft, ufo_t *fop) {
   fop->addr_type = r.getAddrTypeOGN();
   fop->timestamp = this_aircraft->timestamp;
 
+#if defined(ARDUINO_ARCH_NRF52)
+  const bool m1 = nRF52_is_m1();
+  fop->m1_target_airborne_known = m1 && (r.FlightState == 1 || r.FlightState == 2);
+  fop->m1_target_airborne = m1 && r.FlightState == 2;
+  fop->m1_target_relayed = m1 && r.getRelay() != 0;
+#endif
+
   fop->stealth   = 0;
   fop->no_track  = 0;
   fop->ns[0] = 0; fop->ns[1] = 0;
@@ -155,15 +162,19 @@ bool adsl_decode(void *pkt, ufo_t *this_aircraft, ufo_t *fop) {
 
 size_t adsl_encode(void *pkt, ufo_t *this_aircraft) {
 
+#if defined(ARDUINO_ARCH_NRF52)
+  const bool m1_relay = nRF52_is_m1() && this_aircraft != &ThisAircraft;
+#endif
   pos.Latitude  = (int32_t) (this_aircraft->latitude * 600000);
   pos.Longitude = (int32_t) (this_aircraft->longitude * 600000);
   pos.Altitude  = (int32_t) (this_aircraft->altitude * 10);
   pos.GeoidSeparation = (int32_t) (this_aircraft->geoid_separation * 10);
-  if (this_aircraft->pressure_altitude != 0.0) {
-    pos.StdAltitude = (int32_t) (this_aircraft->pressure_altitude * 10);
-    pos.ClimbRate = this_aircraft->stealth ?
-                    0 : (int32_t) (this_aircraft->vs / (_GPS_FEET_PER_METER * 6.0));
-  }
+#if defined(ARDUINO_ARCH_NRF52)
+  if (m1_relay) pos.GeoidSeparation = (int32_t) (ThisAircraft.geoid_separation * 10);
+#endif
+  pos.StdAltitude = (int32_t) (this_aircraft->pressure_altitude * 10);
+  pos.ClimbRate = this_aircraft->stealth ?
+                  0 : (int32_t) (this_aircraft->vs / (_GPS_FEET_PER_METER * 6.0));
   pos.Heading = (int16_t) (this_aircraft->course * 10);
   pos.Speed   = (int16_t) (this_aircraft->speed * 10 * _GPS_MPS_PER_KNOT);
   pos.HDOP    = (uint8_t) (this_aircraft->hdop / 10);
@@ -174,13 +185,31 @@ size_t adsl_encode(void *pkt, ufo_t *this_aircraft) {
 
   t.Init();
   t.setAddress(this_aircraft->addr);
+  uint8_t default_addr_type = ADDR_TYPE_ANONYMOUS;
+#if defined(SOFTRF_ENABLE_PAW)
+  if (hw_info.model == SOFTRF_MODEL_HANDHELD) {
+    default_addr_type = ADDR_TYPE_FLARM;
+  }
+#endif
 #if !defined(SOFTRF_ADDRESS)
-  t.setAddrTypeOGN(ADDR_TYPE_ANONYMOUS);
+  t.setAddrTypeOGN(default_addr_type);
 #else
   t.setAddrTypeOGN(this_aircraft->addr == SOFTRF_ADDRESS ?
-                   ADDR_TYPE_ICAO : ADDR_TYPE_ANONYMOUS);
+                   ADDR_TYPE_ICAO : default_addr_type);
 #endif
-  t.setRelay(0);
+#if defined(ARDUINO_ARCH_NRF52)
+  if (nRF52_is_m1()) {
+    t.setAddrTypeOGN(m1_relay ? this_aircraft->addr_type :
+                     M1Identity_radio_type(m1_identity.method, false));
+    if (m1_relay && this_aircraft->m1_target_airborne_known)
+      t.FlightState = this_aircraft->m1_target_airborne ? 2 : 1;
+  }
+#endif
+  t.setRelay(
+#if defined(ARDUINO_ARCH_NRF52)
+      m1_relay ? 1 :
+#endif
+      0);
   t.setAcftTypeOGN((int16_t) this_aircraft->aircraft_type);
   pos.Encode(t);
   t.Scramble();

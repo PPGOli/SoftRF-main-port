@@ -21,13 +21,101 @@
 #include "../driver/LED.h"
 #include "../Wind.h"
 
-void EPD_wind_setup()
+void EPD_wind_setup(byte display_type)
 {
-  if (hw_info.display == DISPLAY_EPD_1_54 ||
-      hw_info.display == DISPLAY_EPD_2_13) {
+  if (display_type == DISPLAY_EPD_1_54 ||
+      display_type == DISPLAY_EPD_2_13) {
     EPD_pages_mask |= (1 << VIEW_MODE_WIND);
   }
 }
+
+#if defined(ARDUINO_ARCH_NRF52)
+static void EPD_m1_wind()
+{
+  const int cx = display->width() / 2;
+  const int cy = 60;
+  const bool fix = isValidFix();
+  const bool speed_valid = fix && gnss.speed.isValid() &&
+                           gnss.speed.age() < NMEA_EXP_TIME;
+  const bool track_valid = speed_valid && gnss.course.isValid() &&
+                           gnss.course.age() < NMEA_EXP_TIME &&
+                           ThisAircraft.speed >= 2.0f;
+  const bool altitude_valid = fix && gnss.altitude.isValid() &&
+                              gnss.altitude.age() < NMEA_EXP_TIME;
+  const bool wind_direction_valid = wind_estimate_valid && wind_speed >= 0.25f;
+  const bool metric_speed = ui->units != UNITS_IMPERIAL;
+  const bool metric_altitude = ui->units == UNITS_METRIC;
+  const char *speed_units = metric_speed ? "KMH" : "KT";
+  char text[24];
+
+  display->fillScreen(GxEPD_WHITE);
+  display->setFont(&FreeMonoBold9pt7b);
+  if (track_valid) {
+    snprintf(text, sizeof(text), "TRK %03d", ((int)(ThisAircraft.course + 0.5f)) % 360);
+  } else {
+    snprintf(text, sizeof(text), "TRK ---");
+  }
+  display->setCursor(cx - 38, 14);
+  display->print(text);
+  display->drawCircle(cx, cy, 35, GxEPD_BLACK);
+  if (track_valid) {
+    display->fillTriangle(cx, cy - 11, cx - 6, cy + 8, cx + 6, cy + 8, GxEPD_BLACK);
+    if (wind_direction_valid) {
+      float angle = (wind_direction - ThisAircraft.course) * 0.0174532925f;
+      display->drawCircle(cx + (int)(27 * sinf(angle)),
+                          cy - (int)(27 * cosf(angle)), 5, GxEPD_BLACK);
+    }
+  }
+  display->setCursor(5, 50); display->print("O=");
+  display->setCursor(5, 68); display->print("FROM");
+  if (wind_estimate_valid) {
+    unsigned long minutes = (millis() - wind_estimate_time) / 60000UL;
+    display->setCursor(150, 50); display->print("AGE");
+    snprintf(text, sizeof(text), "%luM", minutes > 999 ? 999UL : minutes);
+    display->setCursor(150, 68); display->print(text);
+  }
+  if (speed_valid) {
+    float speed = ThisAircraft.speed * (metric_speed ? _GPS_KMPH_PER_KNOT : 1.0f);
+    snprintf(text, sizeof(text), "GS   %d %s", (int)(speed + 0.5f), speed_units);
+  } else {
+    snprintf(text, sizeof(text), "GS   ---");
+  }
+  display->setCursor(8, 115); display->print(text);
+  if (track_valid && wind_estimate_valid) {
+    float course = ThisAircraft.course * 0.0174532925f;
+    float from = wind_direction * 0.0174532925f;
+    float ground = ThisAircraft.speed * _GPS_MPS_PER_KNOT;
+    float north = ground * cosf(course) + wind_speed * cosf(from);
+    float east = ground * sinf(course) + wind_speed * sinf(from);
+    float speed = hypotf(north, east) * (metric_speed ? 3.6f : 1.94384f);
+    snprintf(text, sizeof(text), "AS~  %d %s", (int)(speed + 0.5f), speed_units);
+  } else {
+    snprintf(text, sizeof(text), "AS~  ---");
+  }
+  display->setCursor(8, 135); display->print(text);
+  if (altitude_valid) {
+    float altitude = ThisAircraft.altitude * (metric_altitude ? 1.0f : _GPS_FEET_PER_METER);
+    snprintf(text, sizeof(text), "MSL  %ld %s", lroundf(altitude),
+             metric_altitude ? "M" : "FT");
+  } else {
+    snprintf(text, sizeof(text), "MSL  ---");
+  }
+  display->setCursor(8, 155); display->print(text);
+  if (wind_direction_valid) {
+    snprintf(text, sizeof(text), "FROM %03d", ((int)(wind_direction + 0.5f)) % 360);
+  } else {
+    snprintf(text, sizeof(text), wind_estimate_valid ? "FROM CALM" : "FROM ---");
+  }
+  display->setCursor(8, 175); display->print(text);
+  if (wind_estimate_valid) {
+    float speed = wind_speed * (metric_speed ? 3.6f : 1.94384f);
+    snprintf(text, sizeof(text), "WIND %d %s", (int)(speed + 0.5f), speed_units);
+  } else {
+    snprintf(text, sizeof(text), "WIND ---");
+  }
+  display->setCursor(8, 196); display->print(text);
+}
+#endif
 
 void EPD_wind_loop()
 {
@@ -37,6 +125,20 @@ void EPD_wind_loop()
 
 #if defined(USE_EPD_TASK)
   if (EPD_update_in_progress != EPD_UPDATE_NONE) {
+    return;
+  }
+#endif
+
+#if defined(ARDUINO_ARCH_NRF52)
+  if (hw_info.model == SOFTRF_MODEL_HANDHELD &&
+      hw_info.display == DISPLAY_EPD_1_54) {
+    EPD_m1_wind();
+#if defined(USE_EPD_TASK)
+    EPD_update_in_progress = EPD_UPDATE_FAST;
+#else
+    display->display(true);
+#endif
+    EPDTimeMarker = millis();
     return;
   }
 #endif

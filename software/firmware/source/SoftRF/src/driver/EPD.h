@@ -78,6 +78,7 @@ enum
 	VIEW_MODE_TIME,
 	VIEW_MODE_IMU,
 	VIEW_MODE_WIND,
+	VIEW_MODE_CONF,
 
 	VIEW_MODES_COUNT,
 };
@@ -227,6 +228,17 @@ void EPD_info1();
 void EPD_info2(int, char *, char *, char *);
 
 void EPD_Mode();
+void EPD_ModePrev();
+void EPD_M1_Mode();
+void EPD_M1_Back();
+void EPD_M1_EditStart();
+void EPD_M1_EditChange(bool forward);
+void EPD_M1_EditCancel();
+bool EPD_M1_IsEditing();
+void EPD_M1_Blank();
+bool EPD_M1_IsRadar();
+bool EPD_M1_IsConfig();
+void EPD_M1_RadarUnzoom();
 void EPD_Up();
 void EPD_Down();
 void EPD_Message(const char *, const char *);
@@ -239,7 +251,7 @@ void EPD_status_prev();
 void EPD_radar_setup();
 void EPD_radar_loop();
 void EPD_radar_zoom();
-void EPD_radar_unzoom();
+void EPD_radar_unzoom(bool wrap = true);
 
 void EPD_text_setup();
 void EPD_text_loop();
@@ -256,7 +268,7 @@ void EPD_imu_loop();
 void EPD_imu_next();
 void EPD_imu_prev();
 
-void EPD_wind_setup();
+void EPD_wind_setup(byte display_type);
 void EPD_wind_loop();
 
 void EPD_time_setup();
