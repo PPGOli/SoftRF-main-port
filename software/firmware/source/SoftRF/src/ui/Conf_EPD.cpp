@@ -56,7 +56,7 @@ static void EPD_Draw_Conf()
 
 /*
 Normal  Glider  R
-US TX P:LAT A:LAT
+US TX P:FLR A:LAT
 Device: 123456
 Aircft: 123456 >>
 --123456 ++123456
@@ -86,7 +86,10 @@ NMEA2: USB LD
 
       y += CONF_VIEW_LINE_SPACING;
 
-      const char *protostr = protocol_lbl(settings->rf_protocol, settings->altprotocol);
+      const char *protostr = hw_info.model == SOFTRF_MODEL_HANDHELD &&
+                             settings->rf_protocol == RF_PROTOCOL_LATEST &&
+                             settings->altprotocol == RF_PROTOCOL_NONE
+                           ? "FLR" : protocol_lbl(settings->rf_protocol, settings->altprotocol);
 
       snprintf(info_line, sizeof(info_line), "%s %s P:%s A:%s",
           Region_Label[settings->band],

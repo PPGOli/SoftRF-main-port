@@ -23,6 +23,8 @@ extern float wind_best_ns;    /* mps */
 extern float wind_best_ew;
 extern float wind_speed;
 extern float wind_direction;
+extern bool wind_estimate_valid;
+extern uint32_t wind_estimate_time;
 
 extern uint32_t Landed_time;
 

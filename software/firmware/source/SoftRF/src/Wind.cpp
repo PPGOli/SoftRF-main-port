@@ -38,6 +38,8 @@ float wind_best_ns = 0.0;  /* mps */
 float wind_best_ew = 0.0;
 float wind_speed = 0.0;
 float wind_direction = 0.0;
+bool wind_estimate_valid = false;
+uint32_t wind_estimate_time = 0;
 uint32_t Landed_time = 0;
 float max_altitude = 0.0;    // meters above ellipsoid
 
@@ -69,10 +71,13 @@ void Estimate_Wind()
   static uint32_t decaytime = 0;
   static uint8_t first_circles;
   static bool this_circle;
+  static bool wind_ns_valid = false;
+  static bool wind_ew_valid = false;
 
   bool ok = false;
   bool ns = false;
   bool ew = false;
+  bool wind_updated = false;
 
 //  if (! ThisAircraft.airborne) {
 //      weight_00 = 1.0;
@@ -307,6 +312,8 @@ FlightLogComment(NMEABuffer);
         airspeed  = (0.5f * _GPS_MPS_PER_KNOT) * (max_gs + min_gs);
       }
       if (ok && windspeed < 30.0f /* && windspeed > 1.0 */ ) {    /* ignore implausible values */
+        wind_estimate_valid = true;
+        wind_updated = true;
         wind_ns = windspeed * cos(D2R * direction);
         wind_ew = windspeed * sin(D2R * direction);      
         /* use large weights initially to dilute effect of initial estimate */
@@ -387,6 +394,9 @@ FlightLogComment(NMEABuffer);
       interval = 0.001f * (gnsstime_ms - old_lat_time);
       wind_ns = drift_ns / interval;               /* m/s */
       if (fabs(wind_ns-wind_best_ns) < 20.0f /* && fabs(wind_ns-wind_best_ns) > 1.0 */ ) {
+        wind_ns_valid = true;
+        wind_estimate_valid |= wind_ew_valid;
+        wind_updated = true;
         if (wind_best_ns == 0.0) {
           weight_ns = weight_00;
           wind_best_ns = wind_ns;
@@ -415,6 +425,9 @@ FlightLogComment(NMEABuffer);
       interval = 0.001f * (gnsstime_ms - old_lon_time);
       wind_ew = drift_ew / interval;
       if (fabs(wind_ew-wind_best_ew) < 20.0f /* && fabs(wind_ew-wind_best_ew) > 1.0 */ ) {
+        wind_ew_valid = true;
+        wind_estimate_valid |= wind_ns_valid;
+        wind_updated = true;
         if (wind_best_ew == 0.0) {
           weight_ew = weight_00;
           wind_best_ew = wind_ew;
@@ -446,6 +459,8 @@ FlightLogComment(NMEABuffer);
     wind_direction = R2D * atan2(-wind_best_ew, -wind_best_ns);    // direction coming FROM
     if (wind_direction < 0.0)
         wind_direction += 360.0f;
+    if (wind_updated && wind_estimate_valid)
+        wind_estimate_time = millis();
   }
 
   /* send data out via NMEA for debugging */

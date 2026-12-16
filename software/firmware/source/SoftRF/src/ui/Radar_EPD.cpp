@@ -40,7 +40,7 @@
 #include <Fonts/FreeMono9pt7b.h>
 #include <Fonts/FreeMonoBold9pt7b.h>
 #include <Fonts/FreeMonoBold12pt7b.h>
-#include <Picopixel.h>
+#include <Fonts/Picopixel.h>
 
 static int EPD_zoom = ZOOM_MEDIUM;
 
@@ -369,9 +369,9 @@ void EPD_radar_zoom()
   if (EPD_zoom < ZOOM_HIGH) EPD_zoom++;
 }
 
-void EPD_radar_unzoom()
+void EPD_radar_unzoom(bool wrap)
 {
-  if (EPD_zoom > ZOOM_LOWEST) EPD_zoom--; else EPD_zoom = ZOOM_HIGH;
+  if (EPD_zoom > ZOOM_LOWEST) EPD_zoom--; else if (wrap) EPD_zoom = ZOOM_HIGH;
 }
 
 #endif /* USE_EPAPER */

@@ -63,7 +63,7 @@ set_entry actypes[] = {
 
 set_entry protocols[] = {
 //  {RF_PROTOCOL_LEGACY,    "LEGACY"},
-  {RF_PROTOCOL_LATEST,    "LATEST"},
+  {RF_PROTOCOL_LATEST,    "FLRM.V7"},
   {RF_PROTOCOL_ADSL,      "ADS-L"},
   {RF_PROTOCOL_OGNTP,     "OGNTP"},
   {RF_PROTOCOL_PAW,       "PAW"},
@@ -260,14 +260,16 @@ void EPD_chgconf_save()
     settings->band        = regions[region].code;
     settings->alarm       = alarms[alarm].code;
     settings->relay       = relays[relay].code;
-    settings->id_method   = idtypes[idtype].code;
-    uint32_t id = id6;
-    id |= (id5 << 4);
-    id |= (id4 << 8);
-    id |= (id3 << 12);
-    id |= (id2 << 16);
-    id |= (id1 << 20);
-    settings->aircraft_id = id;
+    if (hw_info.model != SOFTRF_MODEL_HANDHELD) {
+        settings->id_method = idtypes[idtype].code;
+        uint32_t id = id6;
+        id |= (id5 << 4);
+        id |= (id4 << 8);
+        id |= (id3 << 12);
+        id |= (id2 << 16);
+        id |= (id1 << 20);
+        settings->aircraft_id = id;
+    }
     ui->units       = units[unit].code;
     ui->orientation = directions[direction].code;
     //SoC->WDT_fini();
@@ -297,7 +299,8 @@ void EPD_chgconf_page()
         }
     }
     ++curpage;
-    if (pages[curpage].indexvar == NULL)
+    if (pages[curpage].indexvar == NULL ||
+        (hw_info.model == SOFTRF_MODEL_HANDHELD && pages[curpage].indexvar == &idtype))
         curpage = 0;
     chgconf_changed = true;
 //Serial.print("curpage: ");

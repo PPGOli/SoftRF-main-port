@@ -676,7 +676,11 @@ void handleSettings() {
 //    (settings->rf_protocol == RF_PROTOCOL_LEGACY ? "selected" : ""),
 //     RF_PROTOCOL_LEGACY, legacy_proto_desc.name,
     (settings->rf_protocol == RF_PROTOCOL_LATEST ? "selected" : ""),
-     RF_PROTOCOL_LATEST, "Latest",
+     RF_PROTOCOL_LATEST, latest_proto_desc.name,
+    (settings->rf_protocol == RF_PROTOCOL_OGNTP ? "selected" : ""),
+     RF_PROTOCOL_OGNTP, ogntp_proto_desc.name,
+    (settings->rf_protocol == RF_PROTOCOL_PAW ? "selected" : ""),
+     RF_PROTOCOL_P3I, paw_proto_desc.name,
     (settings->rf_protocol == RF_PROTOCOL_FANET ? "selected" : ""),
      RF_PROTOCOL_FANET, fanet_proto_desc.name,
     (settings->rf_protocol == RF_PROTOCOL_ADSL ? "selected" : ""),
@@ -697,7 +701,7 @@ void handleSettings() {
 </td>\
 </tr>"),
     (settings->rf_protocol == RF_PROTOCOL_LEGACY   ? legacy_proto_desc.name :
-    (settings->rf_protocol == RF_PROTOCOL_LATEST   ? "Latest" :
+    (settings->rf_protocol == RF_PROTOCOL_LATEST   ? latest_proto_desc.name :
     (
 #if !defined(EXCLUDE_UAT978)
      settings->rf_protocol == RF_PROTOCOL_ADSB_UAT ? uat978_proto_desc.name :

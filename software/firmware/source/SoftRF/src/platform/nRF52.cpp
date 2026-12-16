@@ -718,13 +718,13 @@ nRF52_WDT_fini();
           bool chg_pwr = digitalRead(SOC_GPIO_PIN_M1_VUSB_SEN);
           if (! chg_pwr)   // if USB power is off
               pinMode(SOC_GPIO_PIN_M1_VUSB_SEN, INPUT_SENSE_HIGH);
-          pinMode(SOC_GPIO_PIN_M1_BUTTON1, INPUT_PULLUP);
+          pinMode(SOC_GPIO_PIN_M1_BUTTON2, INPUT_PULLUP);
           delay(100);
-          while (digitalRead(SOC_GPIO_PIN_M1_BUTTON1) == LOW) {
+          while (digitalRead(SOC_GPIO_PIN_M1_BUTTON2) == LOW) {
               delay(100);
               nRF52_WDT_fini();
           }
-          pinMode(SOC_GPIO_PIN_M1_BUTTON1, INPUT_PULLUP_SENSE);
+          pinMode(SOC_GPIO_PIN_M1_BUTTON2, INPUT_PULLUP_SENSE);
           pinMode(SOC_GPIO_PIN_IO_M1_PWR, INPUT);
           NRF_GPIO->LATCH = 0xFFFFFFFF;
           NRF_POWER->GPREGRET = DFU_MAGIC_SKIP;
@@ -739,7 +739,7 @@ nRF52_WDT_fini();
 #endif /* ARDUINO_ARCH_MBED */
 #endif
     pinMode(SOC_GPIO_PIN_M1_VUSB_SEN, INPUT);
-    pinMode(SOC_GPIO_PIN_M1_BUTTON1, INPUT_PULLUP);
+    pinMode(SOC_GPIO_PIN_M1_BUTTON2, INPUT_PULLUP);
     digitalWrite(SOC_GPIO_PIN_IO_M1_PWR, HIGH);
     pinMode(SOC_GPIO_PIN_IO_M1_PWR, OUTPUT);
   }
@@ -2526,7 +2526,7 @@ if (reason != SOFTRF_SHUTDOWN_CHARGE) {
       break;
 
     case NRF52_ELECROW_TN_M1:
-      mode_button_pin = SOC_GPIO_PIN_M1_BUTTON1;
+      mode_button_pin = SOC_GPIO_PIN_M1_BUTTON2;
       pinMode(mode_button_pin, INPUT_PULLUP);
       break;
 
@@ -3412,10 +3412,9 @@ static byte nRF52_Display_setup()
       rval = DISPLAY_EPD_1_54;
     }
 
-    /* EPD back light off */
+    /* Initialize the EPD back light; the M1's control is active-low. */
     pinMode(SOC_GPIO_PIN_EPD_BLGT, OUTPUT);
-    digitalWrite(SOC_GPIO_PIN_EPD_BLGT, nRF52_board == NRF52_ELECROW_TN_M1 ?
-                                        HIGH : LOW);
+    digitalWrite(SOC_GPIO_PIN_EPD_BLGT, LOW);
 #endif /* USE_EPAPER */
   }
 
@@ -3729,9 +3728,20 @@ void handleEvent(AceButton* button, uint8_t eventType,
           EPD_Mode(screen_saver);    // if screen_saver then redraws current page/mode
           screen_saver = false;
 
-        } else if (button == &button_2) {    // touch
-          if (! screen_saver)
+        } else if (button == &button_2) {    // M1 P1.07 / T-Echo pad
+          if (nRF52_board == NRF52_ELECROW_TN_M1) {
+              if (EPD_view_mode == VIEW_MODE_RADAR) {
+                  if (screen_saver) EPD_Mode(true);
+                  EPD_radar_zoom();
+              } else if (EPD_view_mode != VIEW_CHANGE_SETTINGS &&
+                  EPD_view_mode != VIEW_SAVE_SETTINGS)
+                  EPD_ModePrev(screen_saver);
+              else
+                  EPD_Up();
+              screen_saver = false;
+          } else if (! screen_saver) {
               EPD_Up();
+          }
         }
 #endif
       }
@@ -3789,15 +3799,28 @@ void handleEvent(AceButton* button, uint8_t eventType,
         } else {   // view_modes other than CONF: toggle backlight
             //Serial.println(F("kEventDoubleClicked."));
             // as it happens, SOC_GPIO_PIN_EPD_M1_BLGT == SOC_GPIO_PIN_EPD_BLGT
-            digitalWrite(SOC_GPIO_PIN_EPD_BLGT, 1-digitalRead(SOC_GPIO_PIN_EPD_BLGT));
+            if (nRF52_board != NRF52_ELECROW_TN_M1)
+                digitalWrite(SOC_GPIO_PIN_EPD_BLGT, 1-digitalRead(SOC_GPIO_PIN_EPD_BLGT));
         }
       }
 #endif
 
       } else if (button == &button_2) {    // double-touch
 #if defined(USE_EPAPER)
-        if (! screen_saver)
+        if (nRF52_board == NRF52_ELECROW_TN_M1) {
+            if (EPD_view_mode == VIEW_MODE_RADAR) {
+                if (screen_saver) EPD_Mode(true);
+                screen_saver = false;
+                EPD_radar_unzoom(false);
+            } else if (EPD_view_mode == VIEW_CHANGE_SETTINGS) {
+                EPD_chgconf_prev();
+            } else if (EPD_view_mode != VIEW_MODE_CONF &&
+                       EPD_view_mode != VIEW_SAVE_SETTINGS) {
+                digitalWrite(SOC_GPIO_PIN_EPD_BLGT, 1-digitalRead(SOC_GPIO_PIN_EPD_BLGT));
+            }
+        } else if (! screen_saver) {
             EPD_Down();
+        }
 #endif
                  // more TBD <<< Vlad does stuff here
       }
@@ -3808,12 +3831,14 @@ void handleEvent(AceButton* button, uint8_t eventType,
       if (button == &button_1) {
 
 #if defined(USE_EPAPER)
-        if (up_button_pin != SOC_UNUSED_PIN && digitalRead(up_button_pin) == LOW)
-            //screen_saver = false;
+        if (nRF52_board == NRF52_ELECROW_TN_M1) {
+            screen_saver = up_button_pin != SOC_UNUSED_PIN &&
+                           digitalRead(up_button_pin) == LOW ? false : true;
+        } else if (up_button_pin != SOC_UNUSED_PIN && digitalRead(up_button_pin) == LOW) {
             screen_saver = true;
-        else
-            //screen_saver = true;
+        } else {
             screen_saver = false;   // back to smiley face by default (if no touch)
+        }
 #endif
 
         // switch to red LED to indicate shutdown
@@ -3821,11 +3846,6 @@ void handleEvent(AceButton* button, uint8_t eventType,
         if (hw_info.model == SOFTRF_MODEL_BADGE) {
             digitalWrite(SOC_GPIO_LED_TECHO_LED_RED, LOW);
             // ignore the other colors here
-        }
-
-        if (nRF52_board == NRF52_ELECROW_TN_M1) {
-            digitalWrite(SOC_GPIO_LED_M1_RED,  LOW);
-            digitalWrite(SOC_GPIO_LED_M1_BLUE, HIGH);
         }
 
         if (nRF52_board == NRF52_ELECROW_TN_M3) {
@@ -3845,14 +3865,27 @@ void handleEvent(AceButton* button, uint8_t eventType,
             digitalWrite(SOC_GPIO_LED_X1_BLUE,  LOW);
         }
 
-        shutdown(SOFTRF_SHUTDOWN_BUTTON);
+        if (nRF52_board == NRF52_ELECROW_TN_M1) {
+#if defined(USE_EPAPER)
+            nRF52_Display_blank();
+#endif
+        } else {
+            shutdown(SOFTRF_SHUTDOWN_BUTTON);
+        }
         //Serial.println(F("This will never be printed."));
       
       } else if (button == &button_2) {    // long touch
 #if defined(USE_EPAPER)
-        if (digitalRead(mode_button_pin) != LOW)     // long-touch without push
+        if (nRF52_board != NRF52_ELECROW_TN_M1 &&
+            digitalRead(mode_button_pin) != LOW)     // long-touch without push
             nRF52_Display_blank();
 #endif
+        if (nRF52_board == NRF52_ELECROW_TN_M1) {
+            digitalWrite(SOC_GPIO_LED_M1_RED,  LOW);
+            digitalWrite(SOC_GPIO_LED_M1_BLUE, HIGH);
+            screen_saver = true;
+            shutdown(SOFTRF_SHUTDOWN_BUTTON);
+        }
       }
 
       break;
@@ -3879,8 +3912,8 @@ static void nRF52_Button_setup()
       break;
 
     case NRF52_ELECROW_TN_M1:
-      mode_button_pin = SOC_GPIO_PIN_M1_BUTTON1;
-      up_button_pin   = SOC_GPIO_PIN_M1_BUTTON2;
+      mode_button_pin = SOC_GPIO_PIN_M1_BUTTON2;
+      up_button_pin   = SOC_GPIO_PIN_M1_BUTTON1;
       break;
 
     case NRF52_ELECROW_TN_M3:
@@ -3957,7 +3990,58 @@ static void nRF52_Button_setup()
 
 static void nRF52_Button_loop()
 {
-  button_1.check();           // <<< this is NOT interrupt-driven
+  if (nRF52_board == NRF52_ELECROW_TN_M1) {
+    static uint8_t last_sample = HIGH;
+    static uint8_t stable_state = HIGH;
+    static uint32_t last_change = 0;
+    static uint32_t press_start = 0;
+    static uint32_t click_pending_since = 0;
+    static bool pressed = false;
+    static bool click_pending = false;
+
+    const uint8_t sample = digitalRead(mode_button_pin);
+    const uint32_t now = millis();
+
+    if (sample != last_sample) {
+      last_sample = sample;
+      last_change = now;
+    }
+
+    if ((now - last_change >= 20) && stable_state != last_sample) {
+      stable_state = last_sample;
+
+      if (stable_state == LOW) {
+        pressed = true;
+        press_start = now;
+      } else if (pressed) {
+        pressed = false;
+        const uint32_t duration = now - press_start;
+
+        if (duration >= 2000) {
+          click_pending_since = 0;
+          click_pending = false;
+          handleEvent(&button_1, AceButton::kEventLongPressed, LOW);
+        } else if (click_pending &&
+                   (now - click_pending_since) <= 600) {
+          click_pending_since = 0;
+          click_pending = false;
+          handleEvent(&button_1, AceButton::kEventDoubleClicked, LOW);
+        } else {
+          click_pending_since = now;
+          click_pending = true;
+        }
+      }
+    }
+
+    if (click_pending &&
+        (now - click_pending_since) > 600) {
+      click_pending_since = 0;
+      click_pending = false;
+      handleEvent(&button_1, AceButton::kEventClicked, LOW);
+    }
+  } else {
+    button_1.check();
+  }
 
   switch (nRF52_board)
   {
@@ -3991,7 +4075,7 @@ static void nRF52_Button_fini()
       detachInterrupt(digitalPinToInterrupt(SOC_GPIO_PIN_PAD));
       break;
     case NRF52_ELECROW_TN_M1:
-      detachInterrupt(digitalPinToInterrupt(SOC_GPIO_PIN_M1_BUTTON2));
+      detachInterrupt(digitalPinToInterrupt(SOC_GPIO_PIN_M1_BUTTON1));
       break;
     default:
       break;

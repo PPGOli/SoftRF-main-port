@@ -36,7 +36,7 @@
 #include <Fonts/FreeMonoBold9pt7b.h>
 #include <Fonts/FreeMono18pt7b.h>
 
-#include <Org_01.h>
+#include <Fonts/Org_01.h>
 #include <Fonts/FreeMonoBoldOblique9pt7b.h>
 #include <Fonts/FreeSerif9pt7b.h>
 
@@ -105,14 +105,11 @@ bool EPD_setup(bool splash_screen)
 
   display->init( /* 38400 */ );
 
-  // Default TECHO orientation used 270deg baseline.
-  // Handheld (M1) physically rotated 90deg CW.
-  // Apply +1 rotation step when on M1 board.
-  uint8_t base_rot = 3; // legacy default
-  if (hw_info.model == SOFTRF_MODEL_HANDHELD) {
-    base_rot = (base_rot + 1) & 0x3; // rotate +90 deg for M1
-  }
-  display->setRotation((base_rot + ui->rotate) & 0x3);
+  // Default TECHO orientation is 270deg.
+  // M1 uses 0deg at rotate=0; settings->rotate is not an additional offset on M1.
+  uint8_t base_rot = 3;
+  display->setRotation(hw_info.model == SOFTRF_MODEL_HANDHELD ?
+                       ROTATE_0 : (base_rot + ui->rotate) & 0x3);
   display->setTextColor(GxEPD_BLACK);
   display->setTextWrap(false);
 
@@ -203,6 +200,9 @@ bool EPD_setup(bool splash_screen)
   EPD_baro_setup();
   EPD_time_setup();
   EPD_imu_setup();
+
+  if (hw_info.model == SOFTRF_MODEL_HANDHELD)
+    EPD_pages_mask |= (1 << VIEW_MODE_WIND);
 
   EPD_view_mode = ui->viewmode;   // default initial EPD page
 
@@ -517,6 +517,9 @@ void EPD_loop()
       case VIEW_MODE_RADAR:
         EPD_radar_loop();
         break;
+      case VIEW_MODE_WIND:
+        EPD_wind_loop();
+        break;
       case VIEW_MODE_TEXT:
         EPD_text_loop();
         break;
@@ -554,7 +557,12 @@ void EPD_loop()
       if (anti_ghosting_minutes > 0                                                &&
           (millis() - EPD_anti_ghosting_timer) > (anti_ghosting_minutes * 60000UL) &&
           auto_ag_condition) {
-        EPD_vmode_updated = true;
+#if defined(USE_EPD_TASK)
+        EPD_update_in_progress = EPD_UPDATE_SLOW;
+        while (EPD_update_in_progress != EPD_UPDATE_NONE) { delay(100); }
+#else
+        display->display(false);
+#endif
         EPD_anti_ghosting_timer = millis();
       }
     }
@@ -720,6 +728,34 @@ void EPD_Mode(bool same_page)
       if ((next_view_mode != EPD_view_mode) &&
           (EPD_pages_mask & (1 << next_view_mode))) {
         EPD_view_mode = next_view_mode;
+        EPD_vmode_updated = true;
+        break;
+      }
+    }
+  }
+}
+
+void EPD_ModePrev(bool same_page)
+{
+  screen_off = false;   // wake up from screen-saver mode
+
+  if (hw_info.display == DISPLAY_EPD_1_54) {
+    if (EPD_view_mode == VIEW_CHANGE_SETTINGS) {
+        EPD_chgconf_page();
+        return;
+    }
+    if (EPD_view_mode >= VIEW_MODES_COUNT) {
+        return;
+    }
+    if (same_page) {
+        EPD_vmode_updated = true;
+        return;
+    }
+    for (int i=1; i <= VIEW_MODES_COUNT; i++) {
+      int prev_view_mode = (EPD_view_mode - i + VIEW_MODES_COUNT) % VIEW_MODES_COUNT;
+      if ((prev_view_mode != EPD_view_mode) &&
+          (EPD_pages_mask & (1 << prev_view_mode))) {
+        EPD_view_mode = prev_view_mode;
         EPD_vmode_updated = true;
         break;
       }

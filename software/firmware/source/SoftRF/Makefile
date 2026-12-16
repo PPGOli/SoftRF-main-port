@@ -135,6 +135,7 @@ DRV_CPPS      := $(DRIVER_PATH)/RF.cpp        \
 
 UI_CPPS       := $(UI_PATH)/Web.cpp        \
                  $(UI_PATH)/Radar_EPD.cpp  \
+                 $(UI_PATH)/Wind_EPD.cpp   \
                  $(UI_PATH)/Status_EPD.cpp \
                  $(UI_PATH)/Text_EPD.cpp   \
                  $(UI_PATH)/Baro_EPD.cpp   \
