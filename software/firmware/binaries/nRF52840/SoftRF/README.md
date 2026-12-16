@@ -1,4 +1,9 @@
-* The firmare binaries in UF2 format are located in **MassStorage** folder. They are applicable for ['drag-an-drop' installation/update method](https://github.com/lyusupov/SoftRF/blob/master/software/firmware/binaries/README.md#nrf52840) with regular **File Manager** tool - binaries for the MB__ versions are only offered in this format ;
-* **SWD** folder contains the SoftRF firmware binary in HEX format. Use the binary is conjunction with SWD programming device, such as SEGGER J-LINK or similar ;
-* **OTA** folder contains the firmare in ZIP format. It is useful for installation/update of the SoftRF device by means of [**adafruit-nrfutil**](https://github.com/adafruit/Adafruit_nRF52_nrfutil) utility (over USB CDC) or BLE OTA application, such as [**Bluefruit LE Connect**](https://play.google.com/store/apps/details?id=com.adafruit.bluefruit.le.connect) or [**nRF Connect for Mobile**](https://play.google.com/store/apps/details?id=no.nordicsemi.android.mcp).
+# ThinkNode M1 bootloader utility
 
+`update-thinknode_m1_bootloader-2.6.2_nosd.uf2` is an Adafruit nRF52
+bootloader update package. It is not SoftRF firmware and is not part of the
+normal firmware update procedure. Use it only when following a ThinkNode M1
+bootloader recovery or update procedure that specifically calls for this file.
+
+SoftRF firmware UF2 and HEX packages are published on the
+[ThinkNode M1 Releases page](https://github.com/PPGOli/SoftRf-MB-Thinknode-M1/releases).

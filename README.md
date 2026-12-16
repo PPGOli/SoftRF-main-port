@@ -1,95 +1,39 @@
-# SoftRF
+# SoftRF for Elecrow ThinkNode M1
 
-DIY, multifunctional, compatible, sub-1 GHz ISM band radio based proximity awareness system for general aviation.
-<br>
-[User Guide](https://github.com/moshe-braner/SoftRF/blob/master/software/firmware/documentation/SoftRF_MB_user_guide.txt)
-<br>
+This repository contains the ThinkNode M1 adaptation of SoftRF, a radio-based
+proximity awareness system for general aviation. The firmware targets the
+Nordic nRF52840 (PCA10056) in the Elecrow ThinkNode M1.
 
-### Important Notice:
+## Firmware
 
-This repository has been cleaned up on December 15, 2026 using git filter-repo to drastically reduce the storage size.  Binaries now are only posted as ["releases"](https://github.com/moshe-braner/SoftRF/releases).  If you have forked or cloned this repository in the past you will need to do that over again.  Do not merge from here into an old clone!  All the commit SHAs have changed.  But the history remains.
-<br>
+Download the current firmware from the [SoftRF-MB-Thinknode-M1 Releases](https://github.com/PPGOli/SoftRf-MB-Thinknode-M1/releases).
+For OO214, choose the UF2 package for USB drag-and-drop installation. The HEX
+package is for SWD programmers. Firmware binaries are distributed as releases,
+not stored in this source repository.
 
+See [installation instructions](software/firmware/README.md) and the
+[ThinkNode M1 datasheet](hardware/ThinkNode-M1-datasheet.pdf) and
+[user manual](hardware/ThinkNode-M1-User-Manual.pdf). Build instructions are in
+[software/firmware/source/README.md](software/firmware/source/README.md).
 
-![Elecrow ThinkNode M1](software/firmware/documentation/thinknode-m1.webp)
-Photo: [Elecrow](https://www.elecrow.com/thinknode-m1-meshtastic-lora-signal-transceiver-powered-by-nrf52840-with-154-screen-support-gps.html).
-[ThinkNode M1 datasheet (PDF)](hardware/ThinkNode-M1-datasheet.pdf).
+## ThinkNode M1 controls
 
-In the current source, the ThinkNode M1 P1.07 button zooms in with a short press
-and zooms out with a double press in radar view. A short press does not rotate
-the display pages.
-The M1 also has a track-up wind page showing ground speed, estimated airspeed
-(`AS~`), GPS altitude above mean sea level (`MSL`), and estimated wind direction
-and speed. The circle marks where the wind comes from; `AGE` is the estimate's
-age in minutes. Values use the selected units. Wind estimation requires circling;
-airspeed is calculated from GPS and estimated wind, not measured by an airspeed sensor.
+The P1.07 function button does not rotate display pages on a single press. In
+radar view, a short press zooms in and a double press zooms out. The P1.10 page
+button switches pages.
 
-### Latest major additions:
+The wind page estimates wind direction and speed while circling. It derives
+airspeed from GPS ground speed and the wind estimate; it does not use an
+airspeed sensor. `AS~` marks estimated airspeed, `MSL` is GPS altitude above
+mean sea level, and `AGE` is the estimate age in minutes.
 
-* OO214: Firmware reports OO214; a single P1.07 press no longer rotates display pages. Firmware: [UF2](https://github.com/PPGOli/SoftRf-MB-Thinknode-M1/releases/download/OO214/SoftRF.oo214.nRF52.uf2.zip) and [HEX](https://github.com/PPGOli/SoftRf-MB-Thinknode-M1/releases/download/OO214/SoftRF.oo214.nRF52.hex.zip).
-* vMB210: supports the Seeed X1 and LR2021, including ADS-B reception
-* OO213: M1 settings screen shows FLR for FLRM.V7; aircraft-ID editing is removed from the M1's on-device menu. Firmware archives: [UF2](https://raw.githubusercontent.com/PPGOli/SoftRf-for-Thinknode-M1/Adapting-Thinknode-M1.old/software/firmware/binaries/nRF52840/SoftRF/MassStorage/archive/OO213/SoftRF.oo213.nRF52.uf2.zip) and [HEX](https://raw.githubusercontent.com/PPGOli/SoftRf-for-Thinknode-M1/Adapting-Thinknode-M1.old/software/firmware/binaries/nRF52840/SoftRF/SWD/archive/OO213/SoftRF.oo213.nRF52.hex.zip).
-* OO212: ThinkNode M1 radar and wind-page updates, with the FLRM.V7 protocol label. Firmware archives: [UF2](https://raw.githubusercontent.com/PPGOli/SoftRf-for-Thinknode-M1/Adapting-Thinknode-M1.old/software/firmware/binaries/nRF52840/SoftRF/MassStorage/archive/OO212/SoftRF.OO212.nRF52.uf2.zip) and [HEX](https://raw.githubusercontent.com/PPGOli/SoftRf-for-Thinknode-M1/Adapting-Thinknode-M1.old/software/firmware/binaries/nRF52840/SoftRF/SWD/archive/OO212/SoftRF.oo212.nRF52.hex.zip).
-* OO210: fixes Thinknode M1 button functions. [UF2](https://raw.githubusercontent.com/PPGOli/SoftRf-for-Thinknode-M1/Adapting-Thinknode-M1.old/software/firmware/binaries/nRF52840/SoftRF/MassStorage/archive/OO210/SoftRF.oo210.nRF52.uf2.zip) and [HEX](https://raw.githubusercontent.com/PPGOli/SoftRf-for-Thinknode-M1/Adapting-Thinknode-M1.old/software/firmware/binaries/nRF52840/SoftRF/SWD/archive/OO210/SoftRF.oo210.nRF52.hex.zip)
-* vMB208: supports FANET messaging and connected apps
-* vMB204: allows FANET+PAW+FLR+ADSL multiprotocol mode, revised relaying again
-* vMB203: supports FLARM (PFLAM) messaging
-* vMB202: using RadioLib, now supports the Sensecap T1000-E and Thinknode M3 (& M1)
-* vMB179: added FANET id_method, auto-region by default, buzz at first GNSS fix
-* vMB174: dual-protocol FANET (or PAW) plus FLARM (or ADS-L) modes
-* vMB172: dual-protocol FLARM/ADS-L reception, some relaying in ADS-L protocol
-* vMB171: revised relaying of ADS-B traffic, including "relay only" mode 
-* vMB159: capability to periodically transmit in an alternate protocol
-* vMB155: collect statistics on reception range by relative direction 
-* vMB153: record compressed flight logs in flash memory
-* vMB152: settings stored in an editable text file
-* vMB138: supports using add-on GNSS modules, on the T-Beam
-* vMB130: supports the GNS5892R ADS-B receiver module, on the T-Beam
-* vMB120: supports the latest 2024 radio protocol
+## Project resources
 
-### Beyond Lyusupov's version:
+- [SoftRF user guide](software/firmware/documentation/SoftRF_MB_user_guide.txt)
+- [ThinkNode M1 bug report form](https://github.com/PPGOli/SoftRf-MB-Thinknode-M1/issues/new?template=thinknode-m1-bug-report.yml)
+- [SoftRF community discussion](https://groups.google.com/g/softrf_community)
 
-* Collision prediction for circling aircraft
-* Optional multi-protocol operation
-* Can set aircraft ID for self, ID to ignore, and ID to follow
-* Support 3-level collision alarms via buzzer
-* Can configure two simultaneous NMEA output destinations
-* Settable baud rate for serial output
-* Estimates wind while circling, uses for collision prediction
-* Corrected frequency hopping and time slots
-* Airborne devices can relay radio packets from landed aircraft
-* Can adjust SoftRF settings within T-Echo (without an app)
-* Winch mode ("aircraft type") with variable reported altitude
+## License
 
-### And on the T-Beam specifically: 
-
-* Louder buzzer via 2-pin differential drive, or external
-* Collision-danger traffic VOICE warnings!
-* Includes strobe-control logic
-* Second serial port and data bridging
-* Option to connect to ambient WiFi network instead of creating one
-* Option to send data as TCP client instead of TCP server
-* Specify server's IP address for TCP client, and choice of 2 ports
-* Ability to use WiFi TCP & UDP NMEA outputs simultaneously
-* These WiFi options allow wireless output to XCvario
-* Detect and use OLED display on either I2C port
-* Option to add an LR2021 second radio module for ADS-B reception
-
-### What is here:
-
-Source code (here), and [compiled binaries](https://github.com/moshe-braner/SoftRF/releases), for ESP32 (classic T-Beam - NOT the "Supreme"!) and nRF52840 (T-Echo, M1, M3, X1 & T1000-E).  Note: Binaries are now posted as ["releases"](https://github.com/moshe-braner/SoftRF/releases).  The old binaries folder has been removed.  Note: a new T1000-E or X1 requires [downgrading the bootloader](https://raw.githubusercontent.com/moshe-braner/SoftRF/refs/heads/master/software/firmware/documentation/SoftRF_MB_user_guide.txt) before loading SoftRF.  More information on firmware installation is [here](https://github.com/moshe-braner/SoftRF/blob/master/software/firmware/documentation/README-binaries.md).
-<br>
-
-[Documentation files](https://github.com/moshe-braner/SoftRF/tree/master/software/firmware/documentation).
-<br>
-
-Modified version of [SkyView](https://github.com/moshe-braner/SoftRF/tree/master/software/firmware/binaries/ESP32/SkyView)
-<br>
-[SkyStrobe](https://github.com/moshe-braner/SoftRF/tree/master/software/firmware/binaries/ESP32/SkyStrobe) - a controller for a visibility strobe (and more)
-<br>
-
-For discussions join the [SoftRF Community](https://groups.google.com/g/softrf_community).
-<br>
-
-For additional info see also [Lyusupov's repository](https://github.com/lyusupov/SoftRF) from which this version was originally forked.
-
+This project is distributed under the GNU General Public License, version 3 or
+later. See [LICENSE](LICENSE) for details.
