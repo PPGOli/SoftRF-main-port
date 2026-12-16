@@ -10,12 +10,13 @@ DIY, multifunctional, compatible, sub-1 GHz ISM band radio based proximity aware
 This repository has been cleaned up on December 15, 2026 using git filter-repo to drastically reduce the storage size.  Binaries now are only posted as ["releases"](https://github.com/moshe-braner/SoftRF/releases).  If you have forked or cloned this repository in the past you will need to do that over again.  Do not merge from here into an old clone!  All the commit SHAs have changed.  But the history remains.
 <br>
 
-<p><img src="https://github.com/moshe-braner/SoftRF/blob/master/software/firmware/documentation/T-Beam_MB149_.jpg"></p>
 ![Elecrow ThinkNode M1](software/firmware/documentation/thinknode-m1.webp)
 Photo: [Elecrow](https://www.elecrow.com/thinknode-m1-meshtastic-lora-signal-transceiver-powered-by-nrf52840-with-154-screen-support-gps.html).
+[ThinkNode M1 datasheet (PDF)](software/firmware/documentation/ThinkNode-M1-datasheet.pdf).
 
 In the current source, the ThinkNode M1 P1.07 button zooms in with a short press
-and zooms out with a double press in radar view. It does not change pages there.
+and zooms out with a double press in radar view. A short press does not rotate
+the display pages.
 The M1 also has a track-up wind page showing ground speed, estimated airspeed
 (`AS~`), GPS altitude above mean sea level (`MSL`), and estimated wind direction
 and speed. The circle marks where the wind comes from; `AGE` is the estimate's
@@ -24,10 +25,11 @@ airspeed is calculated from GPS and estimated wind, not measured by an airspeed 
 
 ### Latest major additions:
 
+* OO214: Firmware reports OO214; a single P1.07 press no longer rotates display pages.
 * vMB210: supports the Seeed X1 and LR2021, including ADS-B reception
-* OO213: M1 settings screen shows FLR for FLRM.V7; aircraft-ID editing is removed from the M1's on-device menu. Firmware archives: [UF2](https://github.com/PPGOli/SoftRf_M1/releases/download/OO213/SoftRF.oo213.nRF52.uf2.zip) and [HEX](https://github.com/PPGOli/SoftRf_M1/releases/download/OO213/SoftRF.oo213.nRF52.hex.zip).
-* OO212: ThinkNode M1 radar and wind-page updates, with the FLRM.V7 protocol label. Firmware archives: [UF2](https://github.com/PPGOli/SoftRf_M1/releases/download/OO212/SoftRF.OO212.nRF52.uf2.zip) and [HEX](https://github.com/PPGOli/SoftRf_M1/releases/download/OO212/SoftRF.oo212.nRF52.hex.zip).
-* OO210: fixes Thinknode M1 button functions. [UF2](https://github.com/PPGOli/SoftRf_M1/releases/download/OO210/SoftRF.oo210.nRF52.uf2.zip) and [HEX](https://github.com/PPGOli/SoftRf_M1/releases/download/OO210/SoftRF.oo210.nRF52.hex.zip)
+* OO213: M1 settings screen shows FLR for FLRM.V7; aircraft-ID editing is removed from the M1's on-device menu. Firmware archives: [UF2](https://raw.githubusercontent.com/PPGOli/SoftRf-for-Thinknode-M1/Adapting-Thinknode-M1.old/software/firmware/binaries/nRF52840/SoftRF/MassStorage/archive/OO213/SoftRF.oo213.nRF52.uf2.zip) and [HEX](https://raw.githubusercontent.com/PPGOli/SoftRf-for-Thinknode-M1/Adapting-Thinknode-M1.old/software/firmware/binaries/nRF52840/SoftRF/SWD/archive/OO213/SoftRF.oo213.nRF52.hex.zip).
+* OO212: ThinkNode M1 radar and wind-page updates, with the FLRM.V7 protocol label. Firmware archives: [UF2](https://raw.githubusercontent.com/PPGOli/SoftRf-for-Thinknode-M1/Adapting-Thinknode-M1.old/software/firmware/binaries/nRF52840/SoftRF/MassStorage/archive/OO212/SoftRF.OO212.nRF52.uf2.zip) and [HEX](https://raw.githubusercontent.com/PPGOli/SoftRf-for-Thinknode-M1/Adapting-Thinknode-M1.old/software/firmware/binaries/nRF52840/SoftRF/SWD/archive/OO212/SoftRF.oo212.nRF52.hex.zip).
+* OO210: fixes Thinknode M1 button functions. [UF2](https://raw.githubusercontent.com/PPGOli/SoftRf-for-Thinknode-M1/Adapting-Thinknode-M1.old/software/firmware/binaries/nRF52840/SoftRF/MassStorage/archive/OO210/SoftRF.oo210.nRF52.uf2.zip) and [HEX](https://raw.githubusercontent.com/PPGOli/SoftRf-for-Thinknode-M1/Adapting-Thinknode-M1.old/software/firmware/binaries/nRF52840/SoftRF/SWD/archive/OO210/SoftRF.oo210.nRF52.hex.zip)
 * vMB208: supports FANET messaging and connected apps
 * vMB204: allows FANET+PAW+FLR+ADSL multiprotocol mode, revised relaying again
 * vMB203: supports FLARM (PFLAM) messaging
