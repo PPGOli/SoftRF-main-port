@@ -25,7 +25,7 @@ airspeed is calculated from GPS and estimated wind, not measured by an airspeed 
 
 ### Latest major additions:
 
-* OO214: Firmware reports OO214; a single P1.07 press no longer rotates display pages.
+* OO214: Firmware reports OO214; a single P1.07 press no longer rotates display pages. Firmware: [UF2](https://github.com/PPGOli/SoftRf-MB-Thinknode-M1/releases/download/OO214/SoftRF.oo214.nRF52.uf2.zip) and [HEX](https://github.com/PPGOli/SoftRf-MB-Thinknode-M1/releases/download/OO214/SoftRF.oo214.nRF52.hex.zip).
 * vMB210: supports the Seeed X1 and LR2021, including ADS-B reception
 * OO213: M1 settings screen shows FLR for FLRM.V7; aircraft-ID editing is removed from the M1's on-device menu. Firmware archives: [UF2](https://raw.githubusercontent.com/PPGOli/SoftRf-for-Thinknode-M1/Adapting-Thinknode-M1.old/software/firmware/binaries/nRF52840/SoftRF/MassStorage/archive/OO213/SoftRF.oo213.nRF52.uf2.zip) and [HEX](https://raw.githubusercontent.com/PPGOli/SoftRf-for-Thinknode-M1/Adapting-Thinknode-M1.old/software/firmware/binaries/nRF52840/SoftRF/SWD/archive/OO213/SoftRF.oo213.nRF52.hex.zip).
 * OO212: ThinkNode M1 radar and wind-page updates, with the FLRM.V7 protocol label. Firmware archives: [UF2](https://raw.githubusercontent.com/PPGOli/SoftRf-for-Thinknode-M1/Adapting-Thinknode-M1.old/software/firmware/binaries/nRF52840/SoftRF/MassStorage/archive/OO212/SoftRF.OO212.nRF52.uf2.zip) and [HEX](https://raw.githubusercontent.com/PPGOli/SoftRf-for-Thinknode-M1/Adapting-Thinknode-M1.old/software/firmware/binaries/nRF52840/SoftRF/SWD/archive/OO212/SoftRF.oo212.nRF52.hex.zip).
