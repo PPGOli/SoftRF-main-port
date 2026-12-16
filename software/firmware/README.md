@@ -1,7 +1,3 @@
-## WebUI
-
-![](https://github.com/lyusupov/SoftRF/raw/master/documents/images/softrf_sw.jpg)
-
 ## License
 
 Copyright (C) 2016-2021 Linar Yusupov <linar.r.yusupov@gmail.com>
