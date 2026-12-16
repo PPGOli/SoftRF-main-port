@@ -2,8 +2,3 @@
 * **SWD** folder contains the SoftRF firmware binary in HEX format. Use the binary is conjunction with SWD programming device, such as SEGGER J-LINK or similar ;
 * **OTA** folder contains the firmare in ZIP format. It is useful for installation/update of the SoftRF device by means of [**adafruit-nrfutil**](https://github.com/adafruit/Adafruit_nRF52_nrfutil) utility (over USB CDC) or BLE OTA application, such as [**Bluefruit LE Connect**](https://play.google.com/store/apps/details?id=com.adafruit.bluefruit.le.connect) or [**nRF Connect for Mobile**](https://play.google.com/store/apps/details?id=no.nordicsemi.android.mcp).
 
-The OO210 ThinkNode M1 firmware is distributed through the [GitHub Release](https://github.com/PPGOli/SoftRf_M1/releases/tag/OO210).
-
-The OO212 ThinkNode M1 firmware is distributed through the [GitHub Release](https://github.com/PPGOli/SoftRf_M1/releases/tag/OO212).
-
-The OO213 ThinkNode M1 firmware is distributed through the [GitHub Release](https://github.com/PPGOli/SoftRf_M1/releases/tag/OO213).
