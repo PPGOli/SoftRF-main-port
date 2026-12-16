@@ -32,6 +32,11 @@ jobs:
           arduino-cli core install adafruit:nrf52@1.7.0 \
             --additional-urls https://adafruit.github.io/arduino-board-index/package_adafruit_index.json
 
+      - name: Install sensor library dependencies
+        run: |
+          arduino-cli lib install 'Adafruit BusIO@1.17.4'
+          arduino-cli lib install 'Adafruit Unified Sensor@1.2.0'
+
       - name: Compile ThinkNode M1 firmware
         run: >-
           arduino-cli compile
