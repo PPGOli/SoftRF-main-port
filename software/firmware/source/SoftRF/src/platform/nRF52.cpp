@@ -3733,11 +3733,12 @@ void handleEvent(AceButton* button, uint8_t eventType,
               if (EPD_view_mode == VIEW_MODE_RADAR) {
                   if (screen_saver) EPD_Mode(true);
                   EPD_radar_zoom();
-              } else if (EPD_view_mode != VIEW_CHANGE_SETTINGS &&
-                  EPD_view_mode != VIEW_SAVE_SETTINGS)
-                  EPD_ModePrev(screen_saver);
-              else
+              } else if (EPD_view_mode == VIEW_CHANGE_SETTINGS ||
+                         EPD_view_mode == VIEW_SAVE_SETTINGS) {
                   EPD_Up();
+              } else if (screen_saver) {
+                  EPD_Mode(true);
+              }
               screen_saver = false;
           } else if (! screen_saver) {
               EPD_Up();
