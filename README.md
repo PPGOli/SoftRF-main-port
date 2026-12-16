@@ -10,7 +10,7 @@ DIY, multifunctional, compatible, sub-1 GHz ISM band radio based proximity aware
 This repository has been cleaned up on December 15, 2026 using git filter-repo to drastically reduce the storage size.  Binaries now are only posted as ["releases"](https://github.com/moshe-braner/SoftRF/releases).  If you have forked or cloned this repository in the past you will need to do that over again.  Do not merge from here into an old clone!  All the commit SHAs have changed.  But the history remains.
 <br>
 
-<p><img src="https://github.com/moshe-braner/SoftRF/blob/master/software/firmware/documentation/T-Beam_MB149_.jpg"></p>
+
 ![Elecrow ThinkNode M1](software/firmware/documentation/thinknode-m1.webp)
 Photo: [Elecrow](https://www.elecrow.com/thinknode-m1-meshtastic-lora-signal-transceiver-powered-by-nrf52840-with-154-screen-support-gps.html).
 
