@@ -30,7 +30,6 @@ mean sea level, and `AGE` is the estimate age in minutes.
 ## Project resources
 
 - [SoftRF user guide](software/firmware/documentation/SoftRF_MB_user_guide.txt)
-- [ThinkNode M1 bug report form](https://github.com/PPGOli/SoftRf-MB-Thinknode-M1/issues/new?template=thinknode-m1-bug-report.yml)
 - [SoftRF community discussion](https://groups.google.com/g/softrf_community)
 
 ## License
