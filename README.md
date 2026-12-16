@@ -13,7 +13,7 @@ This repository has been cleaned up on December 15, 2026 using git filter-repo t
 
 ![Elecrow ThinkNode M1](software/firmware/documentation/thinknode-m1.webp)
 Photo: [Elecrow](https://www.elecrow.com/thinknode-m1-meshtastic-lora-signal-transceiver-powered-by-nrf52840-with-154-screen-support-gps.html).
-[ThinkNode M1 datasheet (PDF)](software/firmware/documentation/ThinkNode-M1-datasheet.pdf).
+[ThinkNode M1 datasheet (PDF)](hardware/ThinkNode-M1-datasheet.pdf).
 
 In the current source, the ThinkNode M1 P1.07 button zooms in with a short press
 and zooms out with a double press in radar view. A short press does not rotate

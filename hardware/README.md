@@ -1,3 +1,7 @@
+# ThinkNode M1
+
+[ThinkNode M1 datasheet (PDF)](ThinkNode-M1-datasheet.pdf).
+
 # Schematics
 
 ![](https://github.com/lyusupov/SoftRF/blob/master/hardware/SoftRF-shield-schematics-rev1.1.png)
