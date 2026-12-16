@@ -4,6 +4,8 @@ This repository contains the ThinkNode M1 adaptation of SoftRF, a radio-based
 proximity awareness system for general aviation. The firmware targets the
 Nordic nRF52840 (PCA10056) in the Elecrow ThinkNode M1.
 
+![Elecrow ThinkNode M1](software/firmware/documentation/thinknode-m1.webp)
+
 ## Firmware
 
 Download the current firmware from the [SoftRF-MB-Thinknode-M1 Releases](https://github.com/PPGOli/SoftRf-MB-Thinknode-M1/releases).
