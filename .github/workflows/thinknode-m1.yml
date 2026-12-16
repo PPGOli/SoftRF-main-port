@@ -1,0 +1,41 @@
+name: ThinkNode M1 firmware CI
+
+on:
+  push:
+    branches: [SoftRf-MB-M1]
+  pull_request:
+    branches: [SoftRf-MB-M1]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build nRF52840 PCA10056 firmware
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Set up Arduino CLI
+        uses: arduino/setup-arduino-cli@v2
+        with:
+          version: 1.6.0
+
+      - name: Install Adafruit nRF52 core
+        run: |
+          arduino-cli core update-index \
+            --additional-urls https://adafruit.github.io/arduino-board-index/package_adafruit_index.json
+          arduino-cli core install adafruit:nrf52@1.7.0 \
+            --additional-urls https://adafruit.github.io/arduino-board-index/package_adafruit_index.json
+
+      - name: Compile ThinkNode M1 firmware
+        run: >-
+          arduino-cli compile
+          --fqbn adafruit:nrf52:pca10056:softdevice=s140v6,debug=l0
+          --libraries software/firmware/source/libraries
+          --warnings none
+          software/firmware/source/SoftRF/SoftRF.ino

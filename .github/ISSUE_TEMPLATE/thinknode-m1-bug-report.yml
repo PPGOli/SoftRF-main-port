@@ -1,0 +1,82 @@
+name: ThinkNode M1 bug report
+description: Report a SoftRF firmware issue on the Elecrow ThinkNode M1
+title: "[ThinkNode M1] "
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        Use this form for SoftRF issues on the ThinkNode M1. For setup and usage
+        questions, use the SoftRF community link on the Issues page.
+
+  - type: input
+    id: firmware-version
+    attributes:
+      label: Firmware version
+      description: For example, OO214. Find it on the device's version screen or status page.
+      placeholder: OO214
+    validations:
+      required: true
+
+  - type: dropdown
+    id: display-page
+    attributes:
+      label: Display page or mode
+      options:
+        - Radar
+        - Status
+        - Wind
+        - Text
+        - Settings
+        - Other or not sure
+    validations:
+      required: true
+
+  - type: dropdown
+    id: button
+    attributes:
+      label: Button involved
+      options:
+        - P1.07
+        - P1.10
+        - Both buttons
+        - Not applicable
+        - Not sure
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happened?
+      description: Include what you saw on the ThinkNode M1 display or connected app.
+      placeholder: Describe the issue.
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: List the steps that reliably trigger the issue.
+      placeholder: |
+        1. Start SoftRF on the ThinkNode M1.
+        2. Open the relevant page or mode.
+        3. Press a button or perform an action.
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect to happen?
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or screenshots
+      description: Add relevant serial output or a photo of the display, if available.
+      render: text
+    validations:
+      required: false
