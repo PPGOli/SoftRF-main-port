@@ -1,4 +1,4 @@
-% ogn2cdb
+[ogn2cdb](https://github.com/howerj/cdb)
 
 # WHERE TO GET UP TO DATE OGN DDB DATA
 
