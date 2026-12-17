@@ -312,8 +312,7 @@ void Time_loop()
         }
     }
 
-    bool freerun = false;
-    if (now_ms - last_utc < 11111)
+    if (last_utc != 0 && now_ms - last_utc < 11111)
         newfix = false;   // keep on free-running
 
     /* between fixes (but not before first fix): free-running clock */

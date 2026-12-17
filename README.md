@@ -18,8 +18,9 @@ airspeed is calculated from GPS and estimated wind, not measured by an airspeed 
 
 ### Latest major additions:
 
-* OO213: M1 settings screen shows FLR for FLRM.V7; aircraft-ID editing is removed from the M1's on-device menu. Firmware archives: [UF2](https://github.com/PPGOli/SoftRf_M1/releases/download/OO213/SoftRF.oo213.nRF52.uf2.zip) and [HEX](https://github.com/PPGOli/SoftRf_M1/releases/download/OO213/SoftRF.oo213.nRF52.hex.zip).
-* OO212: ThinkNode M1 radar and wind-page updates, with the FLRM.V7 protocol label. Firmware archives: [UF2](https://github.com/PPGOli/SoftRf_M1/releases/download/OO212/SoftRF.OO212.nRF52.uf2.zip) and [HEX](https://github.com/PPGOli/SoftRf_M1/releases/download/OO212/SoftRF.oo212.nRF52.hex.zip).
+* OO215: M1 information screen now shows aircraft type, region, ProtA/ProtB, device ID, FANET name, and NMEA outputs; adds FANET-primary/FLRV7-secondary timing updates. Firmware archives: [UF2](https://github.com/PPGOli/SoftRf_M1/releases/download/OO215/SoftRF.oo215.nRF52.uf2.zip) and [HEX](https://github.com/PPGOli/SoftRf_M1/releases/download/OO215/SoftRF.oo215.nRF52.hex.zip).
+* OO213: M1 settings screen shows FLR for FLRV7; aircraft-ID editing is removed from the M1's on-device menu. Firmware archives: [UF2](https://github.com/PPGOli/SoftRf_M1/releases/download/OO213/SoftRF.oo213.nRF52.uf2.zip) and [HEX](https://github.com/PPGOli/SoftRf_M1/releases/download/OO213/SoftRF.oo213.nRF52.hex.zip).
+* OO212: ThinkNode M1 radar and wind-page updates, with the FLRV7 protocol label. Firmware archives: [UF2](https://github.com/PPGOli/SoftRf_M1/releases/download/OO212/SoftRF.OO212.nRF52.uf2.zip) and [HEX](https://github.com/PPGOli/SoftRf_M1/releases/download/OO212/SoftRF.oo212.nRF52.hex.zip).
 * OO210: fixes Thinknode M1 button functions. [UF2](https://github.com/PPGOli/SoftRf_M1/releases/download/OO210/SoftRF.oo210.nRF52.uf2.zip) and [HEX](https://github.com/PPGOli/SoftRf_M1/releases/download/OO210/SoftRF.oo210.nRF52.hex.zip)
 * vMB208: supports FANET messaging and connected apps
 * vMB204: allows FANET+PAW+FLR+ADSL multiprotocol mode, revised relaying again

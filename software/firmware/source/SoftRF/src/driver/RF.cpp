@@ -173,6 +173,17 @@ const rf_proto_desc_t  *altprotocol_ptr;
 static Slots_descr_t Time_Slots, *ts;
 static uint8_t       RF_timing = RF_TIMING_INTERVAL;
 
+/* FANET-primary / FLARM-secondary EU schedule, aligned with GXAirCom's
+ * 868.4 MHz FLARM transmit window. */
+static bool fanet_primary_flr_secondary_eu()
+{
+    return dual_protocol == RF_FLR_FANET
+        && settings->rf_protocol == RF_PROTOCOL_FANET
+        && settings->altprotocol == RF_PROTOCOL_LATEST
+        && settings->band == RF_BAND_EU
+        && !settings->flr_adsl;
+}
+
 extern const gnss_chip_ops_t *gnss_chip;
 
 #define RF_CHANNEL_NONE 0xFF
@@ -1204,6 +1215,17 @@ void set_protocol_for_slot()
                 protocol_decode = altprotocol_decode;
             }
         }
+        if (fanet_primary_flr_secondary_eu()) {
+            if (sec_3_7_11_15) {
+                /* On the selected scan second, receive FLARM on channel 0
+                 * (868.2 MHz); Slot 1 below scans channel 1 (868.4 MHz). */
+                curr_rx_protocol_ptr = &latest_proto_desc;
+                protocol_decode = &legacy_decode;
+            } else {
+                curr_rx_protocol_ptr = &fanet_proto_desc;
+                protocol_decode = &fanet_decode;
+            }
+        }
     } else if (sec_3_7_11_15 && settings->altprotocol != RF_PROTOCOL_NONE) {
         if (settings->altprotocol == RF_PROTOCOL_OGNTP) {
             if (sec_3_11 && settings->flr_adsl && settings->rf_protocol != RF_PROTOCOL_ADSL) {
@@ -1361,9 +1383,9 @@ void set_protocol_for_slot()
         curr_tx_protocol_ptr = mainprotocol_ptr;        // FANET or PAW
         protocol_encode = mainprotocol_encode;
     } else if (dual_protocol == RF_FLR_FANET) {
-        // FANET+ (at least XCtracer) only transmits FLARM in Slot 1 of odd seconds (?)
-        // So listen for FLARM in Slot 1 every 4 seconds in odd seconds
-        // This reduces the reception of FANET by 25%
+        // Keep Slot 1 on FANET for three of every four UTC seconds; use the
+        // fourth for the secondary FLARM scan (the EU helper also scans the
+        // other FLARM channel in Slot 0). FANET TX remains the priority.
         if (sec_3_7_11_15) {
             if (settings->flr_adsl) {
                 curr_rx_protocol_ptr = &flr_adsl_proto_desc;
@@ -1524,7 +1546,11 @@ void RF_loop()
     RF_OK_from  = slot_base_ms + 405;
     RF_OK_until = slot_base_ms + 800;
     TxEndMarker = slot_base_ms + 795;
-    if (current_TX_protocol == RF_PROTOCOL_ADSB_1090) {
+    if (fanet_primary_flr_secondary_eu()
+        && current_TX_protocol == RF_PROTOCOL_LATEST) {
+        /* No FLARM transmissions in the 868.2 MHz FANET slot. */
+        TxTimeMarker = RF_OK_until;
+    } else if (current_TX_protocol == RF_PROTOCOL_ADSB_1090) {
         TxTimeMarker = TxEndMarker;     // prevent transmission
     } else if (current_TX_protocol == RF_PROTOCOL_ADSL) {  // ADS-L slot starts at 450
         TxTimeMarker = slot_base_ms + 455 + SoC->random(0, 335);
@@ -1594,6 +1620,13 @@ void RF_loop()
         // Only transmit ADS-L in Slot 0, except for relaying:
         TxEndMarker = slot_base_ms + 995;
         TxTimeMarker = TxEndMarker;         // prevent transmission (relay bypasses this)
+    } else if (fanet_primary_flr_secondary_eu()
+               && current_TX_protocol == RF_PROTOCOL_LATEST) {
+        /* GXAirCom EU dual-mode FLARM window: random start in PPS+870..1200,
+         * with enough time for the packet to finish by PPS+1230.  Slot 1 is
+         * channel 1 in the EU FLARM frequency plan (868.4 MHz). */
+        TxEndMarker = slot_base_ms + 1230;
+        TxTimeMarker = slot_base_ms + 870 + SoC->random(0, 330);
     } else if (sec_15 && current_TX_protocol == RF_PROTOCOL_LATEST) {
         // Some other receivers may mis-decrypt packets sent after the next PPS
         // so limit the transmissions to the pre-PPS half of the slot.
@@ -1605,6 +1638,18 @@ void RF_loop()
     } else {   // Legacy, OGNTP
         TxEndMarker = slot_base_ms + 1195;
         TxTimeMarker = slot_base_ms + 805 + SoC->random(0, 385);
+    }
+
+    if (fanet_primary_flr_secondary_eu()
+        && !(TxTimeMarker2 >= RF_OK_from && TxTimeMarker2 < TxEndMarker)) {
+        /* GXAirCom sends FLARM on 868.4 MHz in PPS+870..1200 ms, while
+         * FANET keeps its own randomized ~5 s schedule.  Use the FLARM
+         * opportunity only when FANET is not due in this slot. */
+        curr_tx_protocol_ptr = &latest_proto_desc;
+        protocol_encode = &legacy_encode;
+        current_TX_protocol = RF_PROTOCOL_LATEST;
+        TxEndMarker = slot_base_ms + 1230;
+        TxTimeMarker = slot_base_ms + 870 + SoC->random(0, 330);
     }
 
   } else { /* now 300-380 ms and somehow have not set up Slot 1 */

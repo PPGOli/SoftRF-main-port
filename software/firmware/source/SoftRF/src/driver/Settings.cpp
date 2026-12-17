@@ -237,7 +237,7 @@ static void init_stgdesc()
   const char *nmea_e_types = "0=off 1=tunnel 2=output 3=both";
 
   stgcomment[STG_MODE]       = "0=Normal ...";
-  stgcomment[STG_PROTOCOL]   = "7=FLRM.V7 8=ADSL 2=PAW 5=FANET";
+  stgcomment[STG_PROTOCOL]   = "7=FLRV7 8=ADSL 2=PAW 5=FANET";
   stgcomment[STG_ALTPROTOCOL]= "0=none 1=OGNTP ...";
   stgcomment[STG_FLR_ADSL]   = "1=FLR+ADSL rx (& some tx)";
   stgcomment[STG_BAND]       = "1=EU 2=US ...";

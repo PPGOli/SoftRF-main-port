@@ -243,7 +243,7 @@ Aircraft ID: 6 hex digits.  If your aircraft is registered, you can enter its IC
 
 ID type to use: You can choose ICAO (the ID entered above), or Device (the fixed device ID).  (Additional ID types are available, see the "under the hood" document.)  Keep in mind that the transmitted ID depends on TWO settings.  E.g., if you enter the ICAO ID into the ID field but leave the ID Type as "device" then it will still transmit the device ID.  Whether you choose ICAO ID, or device ID, you can register your chosen ID on http://ddb.glidernet.org/ as your aircraft.  Then OGN viewers such as https://glidertracker.org/ will display your registration or contest ID.   If you don't register it then only the cryptic (6 hex digits) transmitted ID will be shown in those viewers.
 
-Protocol:  Choose "FLRM.V7" (formerly "Latest") for compatibility with the new (2024) FLARM radio protocol.  OGNTP and ADS-L are visible to OGN stations but invisible to FLARMS.  If you are using this device to see and be seen by other FLARM-equipped aircraft, choose "FLRM.V7".  The FANET and PilotAware protocols are also available choices, commonly used by paragliders, and by light planes in the UK, respectively.  Can also choose the ADS-L protocol.  Note that you can also choose to operate in two or more protocols at once, see the "under the hood" document.
+Protocol:  Choose "FLRV7" (formerly "Latest") for compatibility with the new (2024) FLARM radio protocol.  OGNTP and ADS-L are visible to OGN stations but invisible to FLARMS.  If you are using this device to see and be seen by other FLARM-equipped aircraft, choose "FLRV7".  The FANET and PilotAware protocols are also available choices, commonly used by paragliders, and by light planes in the UK, respectively.  Can also choose the ADS-L protocol.  Note that you can also choose to operate in two or more protocols at once, see the "under the hood" document.
 
 Region (band): you must choose your geographical region, otherwise the radio will be on the wrong frequency and fail to communicate with the devices in other aircraft in your area.  E.g., choose EU (868 MHz) in Europe, and US (915 MHz) in the USA and Canada.  On devices other than the T-Beam the default region is "automatic", will be set upon first GNSS fix, but only saved for the future if the settings are saved manually.  Note: "automatic" does not work for all regions, it fails for CN, RU, KR... so set the region manually.
 
@@ -286,7 +286,7 @@ Aircft: A23456 >>      < aircraft ID - and this is transmitted (">>")
 NMEA1:BLT GT           < NMEA output to Bluetooth, sends GNSS & Traffic data
 NMEA2:USB SD           < NMEA output to USB, sends Sensors and Debug data
 
-With FLRM.V7 as the only protocol, the settings screen shows P:FLR; A:LAT denotes the Latest alarm method, not an alternate protocol.
+With FLRV7 as the only protocol, the settings screen shows P:FLR; A:LAT denotes the Latest alarm method, not an alternate protocol.
 
 When you double-click the mode button the device normally toggles the display backlight on or off.  When this screen that shows various settings is displayed, if you double-click the mode button, it will instead go into change-settings mode.  It will show one setting at a time on a page, like this:
     Aircraft Type:
@@ -308,7 +308,7 @@ And so forth.  Note that after each "click" or "touch", it will take about 2 sec
 * press the reset button to reboot without changing the settings.
 The settings accessible via this method are:
 * AIRCRAFT TYPE:Glider, Towplane Helicopter, Powered, Hangglider, Paraglider, Dropplane, Parachute, Balloon, UAV, Static.
-* RF PROTOCOL: FLRM.V7, OGNTP, PAW, FANET, ADS-L.
+* RF PROTOCOL: FLRV7, OGNTP, PAW, FANET, ADS-L.
 * ALTERNATE PROTOCOL: same list
 * RF BAND (REGION): EU, US, UK, AU, NZ, RU, CN, IN, IL, KR.  (UK only for P3I.)
 * Collision prediction algorithm: Latest, Vector, Distance, PGhill, noPG, None.
@@ -335,7 +335,7 @@ protocol (and altprotocol)
 2	PAW      /* PilotAware */
 5	FANET    /* Skytraxx */
 6	Legacy   /* Air V6 */
-7	FLRM.V7  /* formerly Latest; new 2024 Air V7 protocol */
+7	FLRV7  /* formerly Latest; new 2024 Air V7 protocol */
 8	ADS-L
 
 band

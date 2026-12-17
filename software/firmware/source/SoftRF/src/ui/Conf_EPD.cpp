@@ -42,10 +42,81 @@
 
 bool conf_initialized = false;
 
+static const char *conf_protocol_label(uint8_t protocol)
+{
+  switch (protocol) {
+    case RF_PROTOCOL_LATEST: return "FLRV7";
+    case RF_PROTOCOL_ADSL:   return "ADS-L";
+    case RF_PROTOCOL_OGNTP:  return "OGNTP";
+    case RF_PROTOCOL_PAW:    return "PAW";
+    case RF_PROTOCOL_FANET:  return "FANET";
+    default:                 return "OFF";
+  }
+}
+
+static const char *conf_aircraft_label(uint8_t type)
+{
+  switch (type) {
+    case AIRCRAFT_TYPE_GLIDER:     return "Glider";
+    case AIRCRAFT_TYPE_TOWPLANE:   return "Towplane";
+    case AIRCRAFT_TYPE_HELICOPTER: return "Helicopter";
+    case AIRCRAFT_TYPE_PARACHUTE:  return "Parachute";
+    case AIRCRAFT_TYPE_DROPPLANE:  return "Dropplane";
+    case AIRCRAFT_TYPE_HANGGLIDER: return "Hangglider";
+    case AIRCRAFT_TYPE_PARAGLIDER: return "Paraglider";
+    case AIRCRAFT_TYPE_POWERED:    return "Powered";
+    case AIRCRAFT_TYPE_JET:        return "Jet";
+    case AIRCRAFT_TYPE_UFO:        return "UFO";
+    case AIRCRAFT_TYPE_BALLOON:    return "Balloon";
+    case AIRCRAFT_TYPE_ZEPPELIN:   return "Zeppelin";
+    case AIRCRAFT_TYPE_UAV:        return "UAV";
+    case AIRCRAFT_TYPE_RESERVED:   return "Reserved";
+    case AIRCRAFT_TYPE_STATIC:     return "Static";
+    case AIRCRAFT_TYPE_WINCH:      return "Winch";
+    default:                       return "Unknown";
+  }
+}
+
+static void conf_nmea_line(char *line, size_t line_size, uint8_t index,
+                           uint8_t destination, uint8_t g, uint8_t s,
+                           uint8_t t, uint8_t d, uint8_t p)
+{
+  if (destination == DEST_NONE) {
+    snprintf(line, line_size, "NMEA%u: OFF", index);
+    return;
+  }
+
+  char sentences[6];
+  uint8_t n = 0;
+  if (g) sentences[n++] = 'G';
+  if (s) sentences[n++] = 'S';
+  if (t) sentences[n++] = 'T';
+  if (d) sentences[n++] = 'D';
+  if (p) sentences[n++] = 'P';
+  if (n == 0) sentences[n++] = '-';
+  sentences[n] = '\0';
+
+  const char *dest = destination == DEST_UART ? "SER" :
+                     destination == DEST_USB ? "USB" :
+                     destination == DEST_BLUETOOTH ? "BLT" : "---";
+  snprintf(line, line_size, "NMEA%u: %s %s", index, dest, sentences);
+}
+
+static void conf_print_line(const char *line, uint16_t &y)
+{
+  int16_t tbx, tby;
+  uint16_t tbw, tbh;
+  display->getTextBounds(line, 0, 0, &tbx, &tby, &tbw, &tbh);
+  y += tbh;
+  display->setCursor(6, y);
+  display->print(line);
+  Serial.println(line);
+  y += CONF_VIEW_LINE_SPACING - 2;
+}
+
 static void EPD_Draw_Conf()
 {
-  char info_line [CONF_VIEW_LINE_LENGTH];
-  char id_text   [CONF_VIEW_LINE_LENGTH];
+  char info_line [32];
 
 #if defined(USE_EPD_TASK)
   if (EPD_update_in_progress != EPD_UPDATE_NONE)
@@ -64,15 +135,53 @@ NMEA1: BLT GLS
 NMEA2: USB LD
 */
     {
+      display->fillScreen(GxEPD_WHITE);
+      Serial.println();
+
+      if (hw_info.model == SOFTRF_MODEL_HANDHELD) {
+        uint16_t y = 12;
+
+        snprintf(info_line, sizeof(info_line), "Type: %s",
+                 conf_aircraft_label(settings->acft_type));
+        conf_print_line(info_line, y);
+
+        snprintf(info_line, sizeof(info_line), "Region: %s",
+                 Region_Label[settings->band]);
+        conf_print_line(info_line, y);
+
+        snprintf(info_line, sizeof(info_line), "ProtA: %s",
+                 conf_protocol_label(settings->rf_protocol));
+        conf_print_line(info_line, y);
+
+        snprintf(info_line, sizeof(info_line), "ProtB: %s",
+                 conf_protocol_label(settings->altprotocol));
+        conf_print_line(info_line, y);
+
+        snprintf(info_line, sizeof(info_line), "DevID: %06X",
+                 SoC->getChipId() & 0x00FFFFFF);
+        conf_print_line(info_line, y);
+
+        if (settings->callsign[0] == '\0' || settings->callsign[0] == ' ')
+          snprintf(info_line, sizeof(info_line), "Fanet: OFF");
+        else
+          snprintf(info_line, sizeof(info_line), "Fanet: %.15s", settings->callsign);
+        conf_print_line(info_line, y);
+
+        conf_nmea_line(info_line, sizeof(info_line), 1, settings->nmea_out,
+                       settings->nmea_g, settings->nmea_s, settings->nmea_t,
+                       settings->nmea_d, settings->nmea_p);
+        conf_print_line(info_line, y);
+
+        conf_nmea_line(info_line, sizeof(info_line), 2, settings->nmea_out2,
+                       settings->nmea2_g, settings->nmea2_s, settings->nmea2_t,
+                       settings->nmea2_d, settings->nmea2_p);
+        conf_print_line(info_line, y);
+      } else {
       uint16_t x = 6;
       uint16_t y = 12;
 
       int16_t  tbx, tby;
       uint16_t tbw, tbh;
-
-      display->fillScreen(GxEPD_WHITE);
-
-      Serial.println();
 
       snprintf(info_line, sizeof(info_line), "%s  %s  %s",
           (settings->mode == SOFTRF_MODE_NORMAL ? "Normal" : "Other"),
@@ -199,6 +308,7 @@ NMEA2: USB LD
       Serial.println(info_line);
 
       Serial.println();
+      }
     }
 
 #if defined(USE_EPD_TASK)

@@ -63,7 +63,7 @@ set_entry actypes[] = {
 
 set_entry protocols[] = {
 //  {RF_PROTOCOL_LEGACY,    "LEGACY"},
-  {RF_PROTOCOL_LATEST,    "FLRM.V7"},
+  {RF_PROTOCOL_LATEST,    "FLRV7"},
   {RF_PROTOCOL_ADSL,      "ADS-L"},
   {RF_PROTOCOL_OGNTP,     "OGNTP"},
   {RF_PROTOCOL_PAW,       "PAW"},
