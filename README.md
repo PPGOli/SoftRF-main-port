@@ -32,6 +32,7 @@ mean sea level, and `AGE` is the estimate age in minutes.
 ## Project resources
 
 - [SoftRF user guide](software/firmware/documentation/SoftRF_MB_user_guide.txt)
+- [SoftRF Settings Configurator](https://skysignals.app/skysignalsapp/mysoftrf/) — view device status and change settings over Bluetooth LE or USB.
 - [SoftRF community discussion](https://groups.google.com/g/softrf_community)
 
 ## License
